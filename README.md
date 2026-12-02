@@ -51,6 +51,7 @@ legacy backend keep working but are deprecated — see
   - [Getting an API key (modern backend)](#getting-an-api-key-modern-backend)
   - [Trying the modern backend / comparing them](#trying-the-modern-backend--comparing-them)
 - [Seasonal & offline handling](#seasonal--offline-handling)
+- [Dashboard card](#dashboard-card)
 - [Automation examples](#automation-examples)
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
@@ -418,6 +419,141 @@ transmitting. The integration handles this explicitly:
   the gauge resumes.
 - A parameter a site has never reported is treated as "not present" — no entity
   is created for it.
+
+## Dashboard card
+
+A gauge card built only from Home Assistant's own cards: no custom cards or HACS
+frontend add-ons. This is live data for the Potomac River at Little Falls
+(`01646500`), a few days after a storm pushed the river from about 1,400 to 33,000
+cfs:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/dashboard-card-dark.png">
+    <img src="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/dashboard-card-light.png" alt="Dashboard card for the Potomac River gauge: 12,900 cfs, above normal at the 78th percentile, a percentile gauge colored like USGS WaterWatch, a 7-day discharge chart showing a storm peak near 33,000 cfs, and tiles for stage, water temperature and turbidity" width="420">
+  </picture>
+</p>
+
+It shows:
+
+- **Heading:** the station name and Active/Offline status. Tap it to open the gauge's USGS page.
+- **Flow right now:** discharge in cfs, how it compares with this calendar day's history (condition, percentile and % of the median), and the trend with its rate.
+- **Percentile gauge** colored with the [WaterWatch][ww] bands: much below, below, normal, above and much above normal.
+- **7-day discharge chart** from Home Assistant's long-term statistics.
+- **Tiles** for stage, water temperature and turbidity.
+
+To use it, add a **Manual** card to a dashboard and paste the YAML below, then
+replace `potomac` with your gauge's entity prefix (the device name you chose at
+setup, lowercased with underscores, e.g. `sensor.big_thompson_discharge`) and
+`01646500` with its site number.
+
+- **Condition and percentile:** these need **Percent-of-normal sensors** turned on
+  under **Configure**. Without them the gauge and the condition line stay hidden.
+- **Chart:** it fills in as the recorder collects history, so a new install starts
+  with a short line.
+- **Tiles:** swap them for whatever your site reports. Most stream gauges have
+  stage, many have water temperature, and fewer have turbidity.
+
+```yaml
+type: vertical-stack
+cards:
+  # Title opens the gauge's USGS page; the chip shows Active / Offline.
+  - type: heading
+    heading: Potomac River
+    icon: mdi:waves
+    tap_action:
+      action: url
+      url_path: https://waterdata.usgs.gov/monitoring-location/01646500/
+    badges:
+      - type: entity
+        entity: sensor.potomac_station_status
+        color: green
+
+  # Flow right now, how it compares with this day's history, and which way it's heading.
+  - type: markdown
+    content: |
+      {%- set q = 'sensor.potomac_discharge' -%}
+      {%- set c = 'sensor.potomac_discharge_condition' -%}
+      {%- set t = 'sensor.potomac_discharge_trend' -%}
+      {%- set colors = {'much_below_normal': '#b2182b', 'below_normal': '#ef8a3c',
+           'normal': '#2ca25f', 'above_normal': '#41b6c4', 'much_above_normal': '#2c7fb8'} -%}
+      {%- set unit = state_attr(q, 'unit_of_measurement') | replace('ft³/s', 'cfs') -%}
+      ## {{ '{:,}'.format(states(q) | float(0) | round(0) | int) }} {{ unit }}
+      {% if states(c) in colors -%}
+      {%- set p = states('sensor.potomac_discharge_percentile') | float(0) | round(0) | int -%}
+      <font color="{{ colors[states(c)] }}">●</font> **{{ state_translated(c) }}** · {{ p }}{{ 'th' if 10 < p % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(p % 10, 'th') }} percentile · {{ state_attr(c, 'percent_of_normal') | round(0) | int }}% of the median ({{ '{:,}'.format(state_attr(c, 'median') | int) }} {{ unit }})
+      {%- endif %}
+      {% if states(t) in ['rising', 'falling', 'steady'] -%}
+      {{ {'rising': '↗', 'falling': '↘', 'steady': '→'}[states(t)] }} {{ state_translated(t) }} · {{ '{:+,}'.format(state_attr(t, 'rate_per_hour') | round(0) | int) }} {{ unit }}/hr
+      {%- endif %}
+
+  # Where today's flow sits in its historical range, colored like USGS WaterWatch.
+  # (Needs the Percent-of-normal sensors option; hidden otherwise.)
+  - type: conditional
+    conditions:
+      - condition: numeric_state
+        entity: sensor.potomac_discharge_percentile
+        above: -1
+    card:
+      type: gauge
+      entity: sensor.potomac_discharge_percentile
+      name: Percentile for today
+      min: 0
+      max: 100
+      needle: true
+      segments:
+        - from: 0
+          color: "#b2182b"
+          label: Much below normal
+        - from: 10
+          color: "#ef8a3c"
+          label: Below normal
+        - from: 25
+          color: "#2ca25f"
+          label: Normal
+        - from: 75
+          color: "#41b6c4"
+          label: Above normal
+        - from: 90
+          color: "#2c7fb8"
+          label: Much above normal
+
+  # A week of hourly flow (needs the recorder; fills in as history accumulates).
+  - type: statistics-graph
+    title: Last 7 days
+    entities:
+      - entity: sensor.potomac_discharge
+        name: Discharge
+    chart_type: line
+    period: hour
+    days_to_show: 7
+    stat_types:
+      - mean
+    hide_legend: true
+
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.potomac_gauge_height
+        name: Stage
+        icon: mdi:arrow-up-down
+        color: blue
+        vertical: true
+      - type: tile
+        entity: sensor.potomac_water_temperature
+        name: Water temp
+        icon: mdi:thermometer-water
+        color: teal
+        vertical: true
+      - type: tile
+        entity: sensor.potomac_turbidity
+        name: Turbidity
+        icon: mdi:water-opacity
+        color: brown
+        vertical: true
+```
 
 ## Automation examples
 
