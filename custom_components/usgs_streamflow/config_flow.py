@@ -5,7 +5,6 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
@@ -70,7 +69,7 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> "USGSStreamflowOptionsFlow":
+    ) -> USGSStreamflowOptionsFlow:
         """Return the options flow handler."""
         return USGSStreamflowOptionsFlow()
 

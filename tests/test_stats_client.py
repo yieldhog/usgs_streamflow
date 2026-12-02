@@ -3,8 +3,8 @@ import asyncio
 import unittest
 from datetime import date
 
-from tests import _ha
 from custom_components.usgs_streamflow.client import LegacyClient, ModernClient
+from tests import _ha
 
 
 def run(coro):

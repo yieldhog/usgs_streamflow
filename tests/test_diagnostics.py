@@ -3,8 +3,8 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 
-from tests import _ha  # noqa: F401 - installs the HA stubs (incl. async_redact_data)
 from custom_components.usgs_streamflow import diagnostics as diag
+from tests import _ha  # noqa: F401 - installs the HA stubs (incl. async_redact_data)
 
 
 def run(coro):

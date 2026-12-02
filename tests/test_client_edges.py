@@ -1,11 +1,9 @@
 """Client edge/error branches: parse helpers + HTTP failure paths (both backends)."""
 import asyncio
-import unittest
-from datetime import timezone
-
 import types
+import unittest
+from datetime import UTC
 
-from tests import _ha
 from custom_components.usgs_streamflow.client import (
     LegacyClient,
     ModernClient,
@@ -20,6 +18,7 @@ from custom_components.usgs_streamflow.client import (
     _retry_after_seconds,
     _value_to_float,
 )
+from tests import _ha
 
 
 def fc(features, links=None):
@@ -43,7 +42,7 @@ class RaisingSession:
 class TestParseHelpers(unittest.TestCase):
     def test_iso_datetime_naive_becomes_utc(self):
         parsed = _parse_iso_datetime("2026-06-01T12:00:00")
-        self.assertEqual(parsed.tzinfo, timezone.utc)
+        self.assertEqual(parsed.tzinfo, UTC)
 
     def test_iso_datetime_malformed_is_none(self):
         self.assertIsNone(_parse_iso_datetime("not-a-date"))
@@ -180,8 +179,8 @@ class TestClientHelpers(unittest.TestCase):
 
     def test_is_newer_none_handling(self):
         self.assertFalse(_is_newer(None, None))
-        from datetime import datetime, timezone
-        dt = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        from datetime import datetime
+        dt = datetime(2026, 1, 1, tzinfo=UTC)
         self.assertTrue(_is_newer(dt, None))
 
 

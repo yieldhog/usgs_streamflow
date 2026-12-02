@@ -2,12 +2,12 @@
 import asyncio
 import unittest
 
-from tests import _ha
 from custom_components.usgs_streamflow.client import (
     LegacyClient,
     UsgsCommunicationError,
     UsgsResponseFormatError,
 )
+from tests import _ha
 
 
 class TestSearchTransportErrors(unittest.TestCase):

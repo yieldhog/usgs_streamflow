@@ -1,7 +1,7 @@
 """Shared constants and payload builders for the HA harness suite."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 SITE_ID = "01646500"
 SITE_NAME = "POTOMAC RIVER NEAR WASH, DC"
@@ -9,7 +9,7 @@ SITE_NAME = "POTOMAC RIVER NEAR WASH, DC"
 
 def recent_iso() -> str:
     """An ISO timestamp within the freshness window so the station reads online."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def iv_json(*params: str) -> dict:
@@ -34,7 +34,7 @@ def dv_json_today(n_years: int = 6) -> dict:
     Enough distinct years (>= STATS_MIN_SAMPLES) for today's day-of-year bucket
     so an envelope builds and the stats sensors report.
     """
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     values = []
     for k in range(1, n_years + 1):
         year = today.year - k

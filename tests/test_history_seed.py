@@ -2,14 +2,14 @@
 import asyncio
 import unittest
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from tests import _ha
 from custom_components.usgs_streamflow.client import LegacyClient, ModernClient
 from custom_components.usgs_streamflow.coordinator import USGSStreamflowCoordinator
 from custom_components.usgs_streamflow.sensor import _compute_rate
+from tests import _ha
 
-UTC = timezone.utc
+UTC = UTC
 NOW = datetime(2026, 6, 11, 4, 0, 0, tzinfo=UTC)
 
 

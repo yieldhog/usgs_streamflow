@@ -6,17 +6,17 @@ gauge shut down for the season on 2026-10-01.
 """
 import asyncio
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from tests import _ha
 from custom_components.usgs_streamflow import client as client_mod
 from custom_components.usgs_streamflow import sensor as sensor_mod
 from custom_components.usgs_streamflow.client import LegacyClient, ModernClient
 from custom_components.usgs_streamflow.coordinator import USGSStreamflowCoordinator
+from tests import _ha
 
 SHUTDOWN = "2026-10-01T07:05:00+00:00"
-SHUTDOWN_DT = datetime(2026, 10, 1, 7, 5, tzinfo=timezone.utc)
+SHUTDOWN_DT = datetime(2026, 10, 1, 7, 5, tzinfo=UTC)
 
 
 def run(coro):

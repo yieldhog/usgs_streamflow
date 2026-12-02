@@ -2,11 +2,12 @@
 import asyncio
 import unittest
 
-from tests import _ha
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
+
 from custom_components.usgs_streamflow.client import UsgsHttpStatusError
 from custom_components.usgs_streamflow.coordinator import USGSStreamflowCoordinator
+from tests import _ha  # noqa: F401  (side effect: installs HA stubs)
 
 
 def run(coro):

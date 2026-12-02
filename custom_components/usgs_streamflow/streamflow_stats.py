@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import pairwise
 from typing import Any
 
 # WaterWatch condition classes, ordered low -> high.  These are the Condition
@@ -93,7 +94,7 @@ def percentile_of(anchors: dict[int, float], value: float) -> float:
         return float(points[0][0])
     if value >= points[-1][1]:
         return float(points[-1][0])
-    for (p0, v0), (p1, v1) in zip(points, points[1:]):
+    for (p0, v0), (p1, v1) in pairwise(points):
         if v0 <= value <= v1:
             if v1 == v0:
                 return float(p1)
@@ -233,7 +234,7 @@ class Envelope:
         }
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> "Envelope":
+    def from_dict(cls, raw: dict[str, Any]) -> Envelope:
         days = {
             key: DayStat(
                 n=int(entry["n"]),

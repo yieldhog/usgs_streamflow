@@ -185,7 +185,7 @@ def _compute_trend(
 
 
 def _param_available(
-    coordinator: "USGSStreamflowCoordinator", param_cd: str
+    coordinator: USGSStreamflowCoordinator, param_cd: str
 ) -> bool:
     """Shared availability rule for parameter-linked entities (see USGSStreamSensor)."""
     if coordinator.data is None:
