@@ -1,9 +1,22 @@
 name: HACS Action
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly run so upstream Home Assistant / HACS changes are caught even when
+  # the repo is quiet (requirements_test.txt is intentionally unpinned).
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
       - uses: hacs/action@main
         with:
           category: integration
