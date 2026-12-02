@@ -19,7 +19,6 @@ from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 import aiohttp
-
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
@@ -365,7 +364,8 @@ class LegacyClient:
             cols = line.split("\t")
             if len(cols) < len(headers):
                 continue
-            row = dict(zip(headers, cols))
+            # Rows may carry trailing columns beyond the header; ignore them.
+            row = dict(zip(headers, cols, strict=False))
             site_no = row.get("site_no", "").strip()
             station_nm = row.get("station_nm", "").strip()
             # USGS RDB returns a numeric FIPS code in state_cd (e.g. "08"),

@@ -1,18 +1,18 @@
 """Stats coordinator: envelope build/refresh gating, caching, and computation."""
 import asyncio
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
-from tests import _ha
 from custom_components.usgs_streamflow import streamflow_stats as st
 from custom_components.usgs_streamflow.const import StatsParamConfig
 from custom_components.usgs_streamflow.stats_coordinator import (
     USGSStatsCoordinator,
     _is_stale,
 )
+from tests import _ha
 
-NOW = datetime(2026, 6, 11, 4, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 11, 4, 0, 0, tzinfo=UTC)
 
 
 def run(coro):
@@ -376,7 +376,7 @@ class TestNoDailyRecord(unittest.TestCase):
 
 def st_dt(d):
     """A tz-aware datetime at midnight for an ISO date (for reading_times)."""
-    return datetime.fromisoformat(d).replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(d).replace(tzinfo=UTC)
 
 
 if __name__ == "__main__":

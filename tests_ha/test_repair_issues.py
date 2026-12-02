@@ -11,7 +11,6 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.usgs_streamflow.client import MODERN_BASE_URL
 from custom_components.usgs_streamflow.const import (
-    CONF_API_KEY,
     CONF_BACKEND,
     CONF_SITE_ID,
     CONF_SITE_NAME,

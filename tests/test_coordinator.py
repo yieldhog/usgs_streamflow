@@ -1,12 +1,12 @@
 """Coordinator: backend-independent offline detection and attribute mapping."""
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from tests import _ha
 from custom_components.usgs_streamflow import client as client_mod
 from custom_components.usgs_streamflow.coordinator import USGSStreamflowCoordinator
+from tests import _ha
 
-NOW = datetime(2026, 6, 11, 4, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 11, 4, 0, 0, tzinfo=UTC)
 RECENT = "2026-06-11T03:30:00Z"   # 30 min before NOW
 STALE = "2026-06-07T00:00:00Z"    # ~4 days before NOW (> 48h)
 

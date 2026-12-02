@@ -6,7 +6,6 @@ homeassistant installed there). Validate with `pytest` after
 """
 from __future__ import annotations
 
-import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType

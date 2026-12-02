@@ -3,9 +3,9 @@ import asyncio
 import json
 import unittest
 
-from tests import _ha
 from custom_components.usgs_streamflow import client as client_mod
 from custom_components.usgs_streamflow.client import ModernClient, UsgsHttpStatusError
+from tests import _ha
 
 # Replace asyncio.sleep in the client so 429 backoff doesn't actually wait.
 _SLEPT = _ha.patch_no_sleep(client_mod)

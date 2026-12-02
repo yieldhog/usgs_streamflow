@@ -1,0 +1,13 @@
+# Lint config (pytest and mypy keep their own pytest.ini / mypy.ini).
+[tool.ruff]
+# The dependency-free logic suite still runs on 3.11 in CI, so pyupgrade must
+# not rewrite anything into 3.12+ syntax.
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+# Pyflakes + pycodestyle + import sorting, pyupgrade, and bugbear — the same set
+# as the other yieldhog integrations. E501 (line length) is left to formatting
+# rather than lint-enforced, matching Home Assistant core's ruff setup.
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]

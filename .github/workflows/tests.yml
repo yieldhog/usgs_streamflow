@@ -13,6 +13,20 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # Pinned so a new ruff release can't turn CI red without a deliberate bump.
+      - name: Install ruff
+        run: pip install ruff==0.16.1
+      - name: Ruff lint
+        run: ruff check custom_components tests tests_ha scripts
+
   unittest:
     name: Logic tests (dependency-free)
     runs-on: ubuntu-latest

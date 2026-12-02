@@ -21,11 +21,11 @@ import os
 import sys
 import types
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Mutable state the stubs read, so tests can control "now" and the HTTP session.
 _state: dict = {
-    "now": datetime(2026, 6, 11, 4, 0, 0, tzinfo=timezone.utc),
+    "now": datetime(2026, 6, 11, 4, 0, 0, tzinfo=UTC),
     "session": None,
 }
 
@@ -249,7 +249,7 @@ def install_stubs() -> None:
     util.dt = mod(
         "homeassistant.util.dt",
         utcnow=lambda: _state["now"],
-        UTC=timezone.utc,
+        UTC=UTC,
         parse_datetime=_parse_datetime,
     )
 
