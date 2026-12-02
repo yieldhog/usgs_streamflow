@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Workflow actions are the only dependency that goes stale here: the
+  # integration has no runtime requirements and test deps are intentionally
+  # unpinned (the weekly scheduled CI run catches Home Assistant breakage).
+  # hacs/action@main and hassfest@master track branches and are skipped.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
