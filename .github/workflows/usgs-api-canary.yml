@@ -23,8 +23,8 @@ jobs:
     name: Query live USGS APIs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           # The client imports Home Assistant, which requires Python 3.13.
           python-version: "3.13"
