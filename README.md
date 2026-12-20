@@ -2,6 +2,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/release/yieldhog/usgs_streamflow.svg)](https://github.com/yieldhog/usgs_streamflow/releases)
+[![Downloads](https://img.shields.io/github/downloads/yieldhog/usgs_streamflow/total?label=downloads&color=41BDF5)](https://github.com/yieldhog/usgs_streamflow/releases)
 [![Hassfest](https://github.com/yieldhog/usgs_streamflow/actions/workflows/hassfest.yml/badge.svg)](https://github.com/yieldhog/usgs_streamflow/actions/workflows/hassfest.yml)
 [![Tests](https://github.com/yieldhog/usgs_streamflow/actions/workflows/tests.yml/badge.svg)](https://github.com/yieldhog/usgs_streamflow/actions/workflows/tests.yml)
 ![HA Version](https://img.shields.io/badge/Home%20Assistant-%3E%3D%202026.3-brightgreen)
