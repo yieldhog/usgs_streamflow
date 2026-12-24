@@ -75,6 +75,8 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._sites: list[SiteHit] = []
+        # Saved keys USGS has refused during this flow.
+        self._rejected_keys: set[str] = set()
 
     def _existing_api_key(self) -> str:
         """Return an api.data.gov key from any existing entry, for pre-fill.
@@ -84,9 +86,26 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             key = entry.options.get(CONF_API_KEY) or entry.data.get(CONF_API_KEY)
-            if key:
+            if key and key not in self._rejected_keys:
                 return str(key)
         return ""
+
+    async def _async_search(self, term: str, state: str) -> list[SiteHit]:
+        """Search for sites, getting past a saved key USGS no longer accepts.
+
+        Falls back to another saved key, then the shared DEMO_KEY, so a revoked
+        key can't block adding a gauge.  A refused key is also not pre-filled
+        on the next step.
+        """
+        key = self._existing_api_key()
+        client = ModernClient(self.hass, api_key=key or None)
+        try:
+            return await client.search_sites(term, state=state)
+        except UsgsHttpStatusError as err:
+            if not key or err.status not in (401, 403):
+                raise
+            self._rejected_keys.add(key)
+            return await self._async_search(term, state)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -113,10 +132,7 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     # existing entry's key is reused if present, otherwise the
                     # shared DEMO_KEY covers the single search request. The
                     # personal key is collected when the site is added.
-                    client = ModernClient(
-                        self.hass, api_key=self._existing_api_key() or None
-                    )
-                    sites = await client.search_sites(search_term, state=state_code)
+                    sites = await self._async_search(search_term, state_code)
                 except UsgsClientError as err:
                     # Only treat genuine USGS client/transport failures as
                     # "cannot connect"; let unexpected errors surface as bugs
