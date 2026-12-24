@@ -85,19 +85,21 @@ def percentile_of(anchors: dict[int, float], value: float) -> float:
 
     Anchor values are monotonically non-decreasing in their percentile, so this
     walks the (percentile, value) points and linearly interpolates the percentile
-    within the bracketing pair.  Values at or beyond the record min/max clamp to
-    0 / 100.  Flat regions (repeated values, e.g. a stream that often reads 0)
-    resolve to the upper percentile of the run.
+    within the bracketing pair.  Values beyond the record min/max clamp to
+    0 / 100.  A value equal to several anchors (a flat region, e.g. a stream
+    that often reads 0) takes the middle of the run, so a dry creek that is
+    usually dry on this date reads as normal rather than much below it.
     """
     points = sorted(anchors.items())  # by percentile; values non-decreasing
-    if value <= points[0][1]:
+    if value < points[0][1]:
         return float(points[0][0])
-    if value >= points[-1][1]:
+    if value > points[-1][1]:
         return float(points[-1][0])
+    tied = [p for p, v in points if v == value]
+    if tied:
+        return (tied[0] + tied[-1]) / 2
     for (p0, v0), (p1, v1) in pairwise(points):
-        if v0 <= value <= v1:
-            if v1 == v0:
-                return float(p1)
+        if v0 < value < v1:
             frac = (value - v0) / (v1 - v0)
             return p0 + frac * (p1 - p0)
     return 50.0  # unreachable for monotonic anchors; defensive only
