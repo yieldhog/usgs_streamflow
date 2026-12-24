@@ -1,7 +1,7 @@
 """Shared constants and payload builders for the HA harness suite."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 SITE_ID = "01646500"
 SITE_NAME = "POTOMAC RIVER NEAR WASH, DC"
@@ -34,15 +34,21 @@ def dv_json_today(n_years: int = 6) -> dict:
     Enough distinct years (>= STATS_MIN_SAMPLES) for today's day-of-year bucket
     so an envelope builds and the stats sensors report.
     """
-    today = datetime.now(UTC).date()
+    utc_today = datetime.now(UTC).date()
     values = []
-    for k in range(1, n_years + 1):
-        year = today.year - k
-        try:
-            day = today.replace(year=year)
-        except ValueError:  # today is Feb 29 and `year` isn't a leap year
-            day = today.replace(year=year, day=28)
-        values.append({"value": str(1000 + k * 100), "dateTime": day.isoformat()})
+    # The neighbouring days too: a reading is ranked against its local date,
+    # which for part of the day is not the UTC one.
+    for offset in (-1, 0, 1):
+        today = utc_today + timedelta(days=offset)
+        for k in range(1, n_years + 1):
+            year = today.year - k
+            try:
+                day = today.replace(year=year)
+            except ValueError:  # today is Feb 29 and `year` isn't a leap year
+                day = today.replace(year=year, day=28)
+            values.append(
+                {"value": str(1000 + k * 100), "dateTime": day.isoformat()}
+            )
     return {"value": {"timeSeries": [{"values": [{"value": values}]}]}}
 
 

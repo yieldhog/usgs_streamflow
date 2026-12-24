@@ -252,6 +252,7 @@ def install_stubs() -> None:
     util.dt = mod(
         "homeassistant.util.dt",
         utcnow=lambda: _state["now"],
+        as_local=lambda value: value.astimezone(_state.get("tz", UTC)),
         UTC=UTC,
         parse_datetime=_parse_datetime,
     )

@@ -71,6 +71,19 @@ def _older_than_refresh(stamp: str | None, now: datetime) -> bool:
     return (now - parsed) > timedelta(days=STATS_REFRESH_DAYS)
 
 
+def _observation_date(reading_dt: datetime) -> date:
+    """The calendar day whose statistics a reading should be ranked against.
+
+    Daily records are keyed by the gauge's local day.  Legacy timestamps carry
+    the gauge's own offset, but the modern API reports UTC, where an evening
+    reading already has tomorrow's date; convert those to Home Assistant's time
+    zone, the best stand-in available for the gauge's.
+    """
+    if reading_dt.utcoffset() == timedelta(0):
+        reading_dt = dt_util.as_local(reading_dt)
+    return reading_dt.date()
+
+
 class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
     """Owns the cached envelopes and computes per-parameter statistics."""
 
@@ -225,7 +238,7 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
             or source_data.station_offline
         ):
             return results
-        today = dt_util.utcnow().date()
+        today = dt_util.as_local(dt_util.utcnow()).date()
         for param, cfg in self.params.items():
             envelope = self.envelopes.get(param)
             if envelope is None:
@@ -234,7 +247,7 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
             if value is None:
                 continue
             reading_dt = source_data.reading_times.get(param)
-            observation_date = reading_dt.date() if reading_dt else today
+            observation_date = _observation_date(reading_dt) if reading_dt else today
             result = envelope.evaluate(observation_date, value, cfg.invert)
             if result is not None:
                 results[param] = result
