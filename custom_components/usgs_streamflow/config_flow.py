@@ -284,8 +284,7 @@ class USGSStreamflowOptionsFlow(config_entries.OptionsFlow):
     ) -> config_entries.ConfigFlowResult:
         """Manage the integration options."""
         if user_input is not None:
-            # Merge over existing options so a field not shown in this form
-            # (e.g. the advanced backend selector when Advanced Mode is off) is
+            # Merge over existing options so a key not shown in this form is
             # preserved rather than dropped.
             new_options = {**self.config_entry.options, **user_input}
             # Except the key: the frontend leaves out a field the user emptied,
@@ -338,29 +337,28 @@ class USGSStreamflowOptionsFlow(config_entries.OptionsFlow):
             ): BooleanSelector(),
         }
 
-        # API backend is an advanced choice (the modern API is still alpha), so
-        # only expose it when Home Assistant Advanced Mode is enabled.
-        if self.show_advanced_options:
-            fields[
-                vol.Optional(
-                    CONF_BACKEND,
-                    default=options.get(CONF_BACKEND, BACKEND_LEGACY),
-                )
-            ] = SelectSelector(
-                SelectSelectorConfig(
-                    options=[
-                        SelectOptionDict(
-                            value=BACKEND_LEGACY,
-                            label="Legacy — WaterServices (current, stable)",
-                        ),
-                        SelectOptionDict(
-                            value=BACKEND_MODERN,
-                            label="Modern — Water Data OGC API (beta)",
-                        ),
-                    ],
-                    mode=SelectSelectorMode.DROPDOWN,
-                )
+        # Shown to everyone: legacy entries have to switch before USGS retires
+        # that API, and Home Assistant has deprecated Advanced Mode.
+        fields[
+            vol.Optional(
+                CONF_BACKEND,
+                default=options.get(CONF_BACKEND, BACKEND_LEGACY),
             )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(
+                        value=BACKEND_LEGACY,
+                        label="Legacy — WaterServices (being retired)",
+                    ),
+                    SelectOptionDict(
+                        value=BACKEND_MODERN,
+                        label="Modern — Water Data OGC API",
+                    ),
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
 
         return self.async_show_form(
             step_id="init",
