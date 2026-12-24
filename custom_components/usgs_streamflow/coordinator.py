@@ -248,11 +248,21 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
         self, param_cd: str, window_minutes: int
     ) -> list[tuple[datetime, float]]:
         """Return buffered (time, value) points within ``window_minutes`` of
-        the most recent observation, oldest first."""
+        the most recent observation, oldest first.
+
+        Empty once the parameter has stopped reporting, so the rate and trend
+        sensors go unknown instead of repeating their last answer."""
         buf = self._history.get(param_cd)
         if not buf:
             return []
+        if self.data is not None and self.data.values.get(param_cd) is None:
+            return []
         newest = buf[-1][0]
+        # Measured against the clock as well, for a source that keeps returning
+        # the same old observation.  The allowance is generous because some
+        # gauges only transmit every hour or more.
+        if dt_util.utcnow() - newest > timedelta(minutes=HISTORY_RETENTION_MINUTES):
+            return []
         cutoff = newest - timedelta(minutes=window_minutes)
         return [(t, v) for (t, v) in buf if t >= cutoff]
 
