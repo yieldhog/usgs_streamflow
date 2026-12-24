@@ -35,7 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 FETCH_PARAM_LIST = list(SUPPORTED_PARAMETERS) + list(PARAM_ALIASES)
 
 # If the most recent USGS reading is older than this, the station is likely
-# seasonally shut down or decommissioned.
+# seasonally shut down or decommissioned.  The same limit applies to each
+# parameter on its own, so a dead sensor's last reading isn't shown as current.
 STALE_READING_HOURS = 48
 
 
@@ -348,6 +349,19 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "Station is not reporting current data. "
                     "This gauge may be seasonally decommissioned."
                 )
+
+        # One fresh sensor keeps the station Active, but says nothing about the
+        # others.  Blank any value that is itself too old (USGS keeps serving a
+        # discontinued sensor's final reading); its timestamp stays visible in
+        # the last_reading_time attribute.
+        if not station_offline:
+            for param_cd, reading_dt in reading_times.items():
+                if (
+                    reading_dt is not None
+                    and (now - reading_dt).total_seconds() / 3600
+                    >= STALE_READING_HOURS
+                ):
+                    values[param_cd] = None
 
         return CoordinatorData(
             values=values,
