@@ -208,7 +208,8 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     ),
                     vol.Optional(
-                        CONF_API_KEY, default=self._existing_api_key()
+                        CONF_API_KEY,
+                        description={"suggested_value": self._existing_api_key()},
                     ): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.PASSWORD)
                     ),
@@ -279,13 +280,18 @@ class USGSStreamflowOptionsFlow(config_entries.OptionsFlow):
             # (e.g. the advanced backend selector when Advanced Mode is off) is
             # preserved rather than dropped.
             new_options = {**self.config_entry.options, **user_input}
+            # Except the key: the frontend leaves out a field the user emptied,
+            # so here a missing key means "clear it".
+            new_options[CONF_API_KEY] = user_input.get(CONF_API_KEY, "")
             return self.async_create_entry(title="", data=new_options)
 
         options = self.config_entry.options
         fields: dict[Any, Any] = {
+            # suggested_value, not default: a default would be filled back in
+            # when the user empties the field.
             vol.Optional(
                 CONF_API_KEY,
-                default=options.get(CONF_API_KEY, ""),
+                description={"suggested_value": options.get(CONF_API_KEY, "")},
             ): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.PASSWORD)
             ),
