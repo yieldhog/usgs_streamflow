@@ -633,6 +633,10 @@ _MAX_PAGES = 50
 # yet confirmed (MIGRATION.md §3.1), so they are not used for control flow.
 _MAX_429_RETRIES = 4
 _BACKOFF_BASE_SECONDS = 1.0
+# The longest wait worth holding a poll, setup or config dialog open for.  A
+# longer Retry-After (api.data.gov quotas are hourly) fails the request instead,
+# and the next scheduled poll tries again.
+_MAX_RETRY_DELAY_SECONDS = 60.0
 
 
 def _strip_usgs_prefix(value: str) -> str:
@@ -710,6 +714,8 @@ class ModernClient:
                         return result
                     if resp.status == 429 and attempt < _MAX_429_RETRIES:
                         retry_delay = _retry_after_seconds(resp, attempt)
+                        if retry_delay > _MAX_RETRY_DELAY_SECONDS:
+                            raise UsgsHttpStatusError(resp.status)
                     else:
                         raise UsgsHttpStatusError(resp.status)
             except UsgsClientError:
