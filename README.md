@@ -224,12 +224,12 @@ After adding a site, click **Configure** on the entry to adjust:
 | **Parameters to show** | Uncheck measurements you don't want as sensors. Unchecked parameters won't create sensors even if the site reports them. |
 | **API key** *(recommended)* | An [api.data.gov](https://api.data.gov/signup/) key for the **Modern** backend (the default). Leave blank to fall back to a shared, rate-limited demo key. Ignored by legacy entries. Pre-filled from another entry if you've already set one. |
 | **Percent-of-normal sensors** *(opt-in)* | Adds **Condition**, **Percentile**, and **% of Normal** sensors for discharge, depth-to-water, and gauge height (gauge height: Condition + Percentile only) by comparing the live reading to ~30 years of daily history. Off by default — the first build downloads the long-term record per gauge, then caches it on disk. See [Condition & percent-of-normal sensors](#condition--percent-of-normal-sensors). |
-| **Data source** *(advanced)* | **Legacy** (WaterServices — stable default) or **Modern** (Water Data OGC API). Only shown when Home Assistant **Advanced Mode** is enabled in your user profile. |
+| **Data source** | **Modern** (Water Data OGC API, the default for new sites) or **Legacy** (WaterServices, being retired). |
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/06-options.png" alt="Options dialog: parameter selection and the advanced Data source selector" width="480">
-  <br><em>Per-site options — pick which parameters become sensors, and (with Advanced
-  Mode) switch the <strong>Data source</strong> between Legacy and Modern.</em>
+  <img src="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/06-options.png" alt="Options dialog: parameter selection and the Data source selector" width="480">
+  <br><em>Per-site options — pick which parameters become sensors and switch the
+  <strong>Data source</strong> between Legacy and Modern.</em>
 </p>
 
 Changing any option **reloads** that entry.
@@ -365,7 +365,7 @@ This integration supports both, selectable **per site**:
 [api.data.gov](https://api.data.gov/signup/) key is recommended (the shared demo
 key covers light use). **Existing sites keep polling whatever they were set to**:
 legacy entries are untouched, but show a deprecation notice — switch them to
-Modern (**Advanced Mode → Configure → Data source**, and add a key) before USGS
+Modern (**Configure → Data source**, and add a key) before USGS
 retires the legacy API.
 
 ### Getting an API key (modern backend)
@@ -390,11 +390,9 @@ substantially. The integration backs off automatically on 429 responses.
 
 Existing legacy entries keep working but are deprecated. To move one:
 
-1. Enable **Advanced Mode** in your Home Assistant user profile (so the **Data
-   source** option appears).
-2. Get a free [api.data.gov](https://api.data.gov/signup/) key (or rely on the
+1. Get a free [api.data.gov](https://api.data.gov/signup/) key (or rely on the
    demo key for light use).
-3. Open the site's **Configure** dialog, set **Data source → Modern**, and add
+2. Open the site's **Configure** dialog, set **Data source → Modern**, and add
    the key. The entry reloads on the new backend; the deprecation notice clears.
 
 Please
