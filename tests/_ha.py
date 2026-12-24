@@ -175,6 +175,9 @@ class _Coordinatorish:
     def async_set_updated_data(self, data):
         self.data = data
 
+    def async_update_listeners(self):
+        pass
+
     async def async_refresh(self):
         return None
 

@@ -161,19 +161,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: UsgsConfigEntry) -> bool
                 hass, coordinator, client, stats_params
             )
             # Envelope building can pull ~30 years of daily values per parameter,
-            # which is occasionally slow or rate-limited.  Bound the initial
-            # build so a slow USGS response can't stall — or, past HA's own setup
-            # timeout, fail — the whole entry: the measurement sensors still load
-            # promptly.  On timeout the stats coordinator keeps building on its
-            # normal 12-hour cycle; envelopes not ready yet simply yield their
-            # sensors on a later reload.
-            try:
-                async with asyncio.timeout(STATS_SETUP_TIMEOUT_SECONDS):
-                    await stats_coordinator.async_refresh()
-            except TimeoutError:
-                _LOGGER.warning(
-                    "USGS stats envelope build for %s exceeded %ds; continuing "
-                    "setup without it (stats will populate on a later refresh)",
+            # which is occasionally slow or rate-limited.  Bound how long setup
+            # waits for it, so a slow USGS response can't stall — or, past HA's
+            # own setup timeout, fail — the whole entry: the measurement sensors
+            # still load promptly.  The build itself is not cancelled; it carries
+            # on in the background and the sensor platform adds the statistics
+            # sensors when the envelopes arrive.
+            build = entry.async_create_background_task(
+                hass,
+                stats_coordinator.async_refresh(),
+                f"{DOMAIN} stats build {coordinator.site_id}",
+            )
+            done, _ = await asyncio.wait({build}, timeout=STATS_SETUP_TIMEOUT_SECONDS)
+            if not done:
+                _LOGGER.info(
+                    "USGS stats envelope build for %s is taking more than %ds; "
+                    "continuing setup while it finishes in the background",
                     coordinator.site_id, STATS_SETUP_TIMEOUT_SECONDS,
                 )
             entry.async_on_unload(stats_coordinator.attach_source())

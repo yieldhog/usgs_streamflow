@@ -240,7 +240,11 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
     @callback
     def _handle_source_update(self) -> None:
         """Recompute (cheaply) whenever the source coordinator gets fresh values."""
-        self.async_set_updated_data(self._compute())
+        # Not async_set_updated_data: that restarts the refresh timer, and the
+        # source polls far more often than the timer's 12 hours, so envelopes
+        # would never be rebuilt.
+        self.data = self._compute()
+        self.async_update_listeners()
 
     def attach_source(self) -> Callable[[], None]:
         """Subscribe to the source coordinator; returns the unsubscribe callback."""
