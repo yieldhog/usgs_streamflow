@@ -249,10 +249,18 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except UsgsClientError:
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    options={**entry.options, CONF_API_KEY: api_key},
+                # Checked before updating: the listener starts reloading (and is
+                # removed) as soon as the entry changes.
+                has_listener = bool(entry.update_listeners)
+                changed = self.hass.config_entries.async_update_entry(
+                    entry, options={**entry.options, CONF_API_KEY: api_key}
                 )
+                # A loaded entry's update listener reloads it on a change.  An
+                # entry that failed setup has no listener, and an unchanged key
+                # doesn't call one, so schedule the reload for those.
+                if not (changed and has_listener):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
 
         return self.async_show_form(
             step_id="reauth_confirm",
