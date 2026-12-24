@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BACKEND_MODERN,
     DEMO_KEY,
+    PARAM_ALIASES,
     SITE_NUMBER_RE,
     SUPPORTED_PARAMETERS,
     USGS_DV_URL,
@@ -133,6 +134,36 @@ def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
         block["value"] for block in series.get("values") or [] if block.get("value")
     ]
     return sorted(blocks, key=_block_recency)
+
+
+# Preference among codes that share one canonical parameter: the canonical code
+# first, then the aliases in the order listed.  Reservoir elevation codes use
+# different vertical datums, so switching between them moves the value by feet.
+_CODE_RANK: dict[str, int] = {code: i for i, code in enumerate(PARAM_ALIASES, 1)}
+# A preferred code only wins while it is this close to the newest candidate.
+_ALIAS_CURRENT_WINDOW = timedelta(hours=48)
+
+
+def _pick_reading(candidates: list[tuple[str, Reading]]) -> Reading:
+    """Choose one reading from the ``(code, reading)`` series for a parameter.
+
+    Deterministic whatever order USGS lists the series in: the preferred code
+    among the current ones, then the newest observation.
+    """
+    oldest = datetime.min.replace(tzinfo=dt_util.UTC)
+    newest = max(reading.reading_time or oldest for _, reading in candidates)
+
+    def order(item: tuple[str, Reading]) -> tuple[bool, int, timedelta, str]:
+        code, reading = item
+        age = newest - (reading.reading_time or oldest)
+        return (
+            age >= _ALIAS_CURRENT_WINDOW,
+            _CODE_RANK.get(code, 0),
+            age,
+            reading.time_series_id or "",
+        )
+
+    return min(candidates, key=order)[1]
 
 
 # --------------------------------------------------------------------------- #
@@ -463,13 +494,12 @@ class LegacyClient:
             # when a gauge is seasonally discontinued.
             return LatestResult(readings={}, station_reporting=False)
 
-        readings: dict[str, Reading] = {}
+        candidates: dict[str, list[tuple[str, Reading]]] = {}
 
         for series in time_series_list:
             try:
-                param_cd = canonical_param(
-                    series["variable"]["variableCode"][0]["value"]
-                )
+                raw_cd = series["variable"]["variableCode"][0]["value"]
+                param_cd = canonical_param(raw_cd)
                 blocks = _sensor_blocks(series)
             except (KeyError, IndexError):
                 continue
@@ -482,7 +512,7 @@ class LegacyClient:
                 continue
 
             last_entry = blocks[-1][-1]
-            readings[param_cd] = Reading(
+            reading = Reading(
                 value=_value_to_float(last_entry.get("value")),
                 reading_time=_parse_iso_datetime(last_entry.get("dateTime")),
                 approval_status=None,
@@ -491,7 +521,9 @@ class LegacyClient:
                     last_entry.get("qualifiers"), _LEGACY_SEASONAL_QUALIFIER
                 ),
             )
+            candidates.setdefault(param_cd, []).append((raw_cd, reading))
 
+        readings = {code: _pick_reading(found) for code, found in candidates.items()}
         return LatestResult(readings=readings, station_reporting=True)
 
     # -- daily history ----------------------------------------------------- #
@@ -864,8 +896,8 @@ class ModernClient:
 
         Queries latest-continuous for the location (URL-param equality on
         ``monitoring_location_id`` is verified — §3.3) and keeps the requested
-        parameters.  When a parameter has more than one series, the most recent
-        observation wins.
+        parameters.  When a parameter has more than one series, see
+        :func:`_pick_reading`.
         """
         wanted = set(params)
         url = f"{MODERN_BASE_URL}/collections/latest-continuous/items"
@@ -876,7 +908,7 @@ class ModernClient:
         }
         features = await self._collect_features(url, request_params)
 
-        readings: dict[str, Reading] = {}
+        candidates: dict[str, list[tuple[str, Reading]]] = {}
         for feature in features:
             props = feature.get("properties") or {}
             raw_cd = props.get("parameter_code")
@@ -887,15 +919,9 @@ class ModernClient:
             param_cd = canonical_param(raw_cd)
             if param_cd is None:
                 continue
-            reading_dt = _parse_iso_datetime(props.get("time"))
-            existing = readings.get(param_cd)
-            if existing is not None and not _is_newer(
-                reading_dt, existing.reading_time
-            ):
-                continue
-            readings[param_cd] = Reading(
+            reading = Reading(
                 value=_value_to_float(props.get("value")),
-                reading_time=reading_dt,
+                reading_time=_parse_iso_datetime(props.get("time")),
                 approval_status=props.get("approval_status"),
                 qualifier=props.get("qualifier"),
                 statistic_id=props.get("statistic_id"),
@@ -904,6 +930,8 @@ class ModernClient:
                     props.get("qualifier"), _MODERN_SEASONAL_QUALIFIER
                 ),
             )
+            candidates.setdefault(param_cd, []).append((raw_cd, reading))
+        readings = {code: _pick_reading(found) for code, found in candidates.items()}
 
         # Any features at all means the station is reporting; an empty collection
         # mirrors the legacy "no time series" signal for a discontinued gauge.
@@ -981,15 +1009,6 @@ def _retry_after_seconds(resp: aiohttp.ClientResponse, attempt: int) -> float:
         except (ValueError, TypeError):
             pass
     return _BACKOFF_BASE_SECONDS * float(2 ** attempt)
-
-
-def _is_newer(new_dt: datetime | None, old_dt: datetime | None) -> bool:
-    """True if ``new_dt`` is strictly newer than ``old_dt`` (None = oldest)."""
-    if new_dt is None:
-        return False
-    if old_dt is None:
-        return True
-    return new_dt > old_dt
 
 
 # --------------------------------------------------------------------------- #
