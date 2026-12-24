@@ -62,10 +62,10 @@ class TestPercentileOf(unittest.TestCase):
         # halfway between value 30 (p25) and 50 (p50) -> p37.5
         self.assertAlmostEqual(st.percentile_of(self.anchors, 40.0), 37.5)
 
-    def test_flat_region_resolves_to_upper(self):
+    def test_flat_region_resolves_to_its_middle(self):
         anchors = {0: 0.0, 10: 0.0, 25: 0.0, 50: 5.0, 75: 8.0, 90: 9.0, 100: 10.0}
-        # value 0 sits across a flat run; clamps to record min -> 0
-        self.assertEqual(st.percentile_of(anchors, 0.0), 0.0)
+        # value 0 ties with the anchors from p0 to p25 -> p12.5
+        self.assertEqual(st.percentile_of(anchors, 0.0), 12.5)
 
 
 class TestQuantile(unittest.TestCase):
