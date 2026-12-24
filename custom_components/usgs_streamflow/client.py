@@ -111,6 +111,30 @@ def _value_to_float(raw: Any) -> float | None:
     return None if value == _MISSING_VALUE_SENTINEL else value
 
 
+def _block_recency(entries: list[dict[str, Any]]) -> tuple[datetime, bool]:
+    """Sort key for one sensor's readings: newest timestamp, then has-a-value."""
+    last = entries[-1]
+    when = _parse_iso_datetime(last.get("dateTime"))
+    return (
+        when or datetime.min.replace(tzinfo=dt_util.UTC),
+        _value_to_float(last.get("value")) is not None,
+    )
+
+
+def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """A legacy time series' readings, one list per sensor, current sensor last.
+
+    WaterServices returns one ``values`` block per physical sensor ("method")
+    under the same parameter.  Discontinued sensors keep their final reading,
+    sometimes from years ago, and can be listed first, so position says nothing
+    about which block is current.
+    """
+    blocks = [
+        block["value"] for block in series.get("values") or [] if block.get("value")
+    ]
+    return sorted(blocks, key=_block_recency)
+
+
 # --------------------------------------------------------------------------- #
 # Errors
 # --------------------------------------------------------------------------- #
@@ -446,18 +470,18 @@ class LegacyClient:
                 param_cd = canonical_param(
                     series["variable"]["variableCode"][0]["value"]
                 )
-                value_list = series["values"][0]["value"]
+                blocks = _sensor_blocks(series)
             except (KeyError, IndexError):
                 continue
 
-            if param_cd is None or not value_list:
+            if param_cd is None or not blocks:
                 # No canonical code, or USGS returned the series header but no
                 # data — the latter is how the API signals "this parameter was
                 # requested but does not exist at this station."  Skip entirely
                 # so no phantom sensor is created for it.
                 continue
 
-            last_entry = value_list[-1]
+            last_entry = blocks[-1][-1]
             readings[param_cd] = Reading(
                 value=_value_to_float(last_entry.get("value")),
                 reading_time=_parse_iso_datetime(last_entry.get("dateTime")),
@@ -540,15 +564,20 @@ def _parse_daily_values(data: Any) -> list[tuple[date, float]]:
     out: list[tuple[date, float]] = []
     for series in time_series_list:
         try:
-            value_list = series["values"][0]["value"]
+            blocks = _sensor_blocks(series)
         except (KeyError, IndexError):
             continue
-        for entry in value_list:
-            value = _value_to_float(entry.get("value"))
-            day = _parse_iso_date(entry.get("dateTime"))
-            if value is None or day is None:
-                continue
-            out.append((day, value))
+        # A replaced sensor's block holds the older part of the record, so merge
+        # them all.  Where two overlap on a day, the more current sensor wins.
+        by_day: dict[date, float] = {}
+        for entries in blocks:
+            for entry in entries:
+                value = _value_to_float(entry.get("value"))
+                day = _parse_iso_date(entry.get("dateTime"))
+                if value is None or day is None:
+                    continue
+                by_day[day] = value
+        out.extend(by_day.items())
     return out
 
 
@@ -566,10 +595,11 @@ def _parse_instantaneous_series(data: Any) -> list[tuple[datetime, float]]:
     out: list[tuple[datetime, float]] = []
     for series in time_series_list:
         try:
-            value_list = series["values"][0]["value"]
+            blocks = _sensor_blocks(series)
         except (KeyError, IndexError):
             continue
-        for entry in value_list:
+        # One sensor only: interleaving two would corrupt the rate of change.
+        for entry in blocks[-1] if blocks else []:
             value = _value_to_float(entry.get("value"))
             when = _parse_iso_datetime(entry.get("dateTime"))
             if value is None or when is None:
