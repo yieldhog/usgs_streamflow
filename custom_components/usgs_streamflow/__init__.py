@@ -128,9 +128,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UsgsConfigEntry) -> bool
     # The user's enabled-parameter selection (all supported params by default).
     # Shared by the coordinator (to skip warm-start seeding for disabled derived
     # params) and the stats-params filter below.
-    enabled = set(
-        entry.options.get(CONF_ENABLED_PARAMETERS) or SUPPORTED_PARAMETERS
-    )
+    selected = entry.options.get(CONF_ENABLED_PARAMETERS)
+    enabled = set(SUPPORTED_PARAMETERS if selected is None else selected)
 
     coordinator = USGSStreamflowCoordinator(
         hass,

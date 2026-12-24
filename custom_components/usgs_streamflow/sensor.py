@@ -437,9 +437,8 @@ async def async_setup_entry(
     # (the default), every supported parameter is eligible; the
     # station-reports gating above still limits creation to params that the
     # site actually serves.
-    enabled = set(
-        entry.options.get(CONF_ENABLED_PARAMETERS) or SUPPORTED_PARAMETERS.keys()
-    )
+    selected = entry.options.get(CONF_ENABLED_PARAMETERS)
+    enabled = set(SUPPORTED_PARAMETERS if selected is None else selected)
 
     for description in SENSOR_DESCRIPTIONS:
         if (
