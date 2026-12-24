@@ -124,7 +124,6 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
             self._cache_loaded = True
 
         now = dt_util.utcnow()
-        dirty = False
         for param in self.params:
             existing = self.envelopes.get(param)
             if existing is not None and not _is_stale(existing, now):
@@ -136,12 +135,11 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
                 # (A stale envelope from before, if any, is kept meanwhile.)
                 continue
             no_record_before = self.no_record.get(param)
-            if await self._rebuild(param):
-                dirty = True
-            elif self.no_record.get(param) != no_record_before:
-                dirty = True
-        if dirty:
-            await self._save_cache()
+            rebuilt = await self._rebuild(param)
+            # Save as we go: a build interrupted by an unload or restart keeps
+            # the downloads it already finished.
+            if rebuilt or self.no_record.get(param) != no_record_before:
+                await self._save_cache()
 
     async def _rebuild(self, param: str) -> bool:
         """Fetch the long-term record for ``param`` and rebuild its envelope.
