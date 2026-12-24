@@ -31,8 +31,10 @@ class FakeClient:
 
 def fake_source(values, times):
     return SimpleNamespace(
-        site_id="X", site_name="Test Gauge",
-        data=SimpleNamespace(values=values, reading_times=times),
+        site_id="X", site_name="Test Gauge", last_update_success=True,
+        data=SimpleNamespace(
+            values=values, reading_times=times, station_offline=False
+        ),
     )
 
 

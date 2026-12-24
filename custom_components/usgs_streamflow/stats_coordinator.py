@@ -219,7 +219,13 @@ class USGSStatsCoordinator(DataUpdateCoordinator[dict[str, stats.StatsResult]]):
         """Place the latest source reading against each envelope (no network)."""
         results: dict[str, stats.StatsResult] = {}
         source_data = self._source.data
-        if source_data is None:
+        # A failed poll or an offline station leaves the last values in place;
+        # ranking them would present old data as the current condition.
+        if (
+            source_data is None
+            or not self._source.last_update_success
+            or source_data.station_offline
+        ):
             return results
         today = dt_util.utcnow().date()
         for param, cfg in self.params.items():
