@@ -626,6 +626,11 @@ _CQL_CONTENT_TYPE = "application/query-cql-json"
 # is normally a single page.  We still follow ``next`` links defensively.
 _PAGE_LIMIT = 1000
 _MAX_PAGES = 50
+# Site search: how many hits to return, and how many candidates to check for
+# data in one time-series-metadata request.
+_MAX_SEARCH_HITS = 50
+_SEARCH_CHUNK = 250
+_SEARCH_CHUNK_LIMIT = 50000  # the API's maximum page size
 
 # 429 backoff: retry on rate-limit responses with exponential delay, honoring a
 # Retry-After header when present.  Only HTTP 429 and Retry-After are relied on
@@ -768,6 +773,10 @@ class ModernClient:
         arm (numeric FIPS, verified to constrain results). The config flow
         requires a state for name searches, so this keeps them bounded to that
         state instead of matching the name substring nationwide.
+
+        Only sites with a continuous series are returned (the counterpart of the
+        legacy search's ``hasDataTypeCd=iv``): anything else would be added as a
+        station that never reports.
         """
         url = f"{MODERN_BASE_URL}/collections/monitoring-locations/items"
         candidate = normalize_site_number(term)
@@ -824,9 +833,60 @@ class ModernClient:
                     site_type=props.get("site_type"),
                 )
             )
-            if len(hits) >= 50:
+        # The same number can be listed by more than one agency.
+        unique = {hit.site_id: hit for hit in hits}
+        return await self._with_continuous_data(list(unique.values()))
+
+    async def _with_continuous_data(self, hits: list[SiteHit]) -> list[SiteHit]:
+        """Keep the first ``_MAX_SEARCH_HITS`` hits that have a continuous series.
+
+        If the check itself fails, the unchecked hits are returned rather than
+        failing a search that already succeeded.
+        """
+        url = f"{MODERN_BASE_URL}/collections/time-series-metadata/items"
+        params = {
+            "f": "json",
+            "limit": str(_SEARCH_CHUNK_LIMIT),
+            "skipGeometry": "true",
+            "properties": "monitoring_location_id",
+        }
+        found: list[SiteHit] = []
+        for start in range(0, len(hits), _SEARCH_CHUNK):
+            chunk = hits[start:start + _SEARCH_CHUNK]
+            cql: dict[str, Any] = {
+                "op": "and",
+                "args": [
+                    {
+                        "op": "in",
+                        "args": [
+                            {"property": "monitoring_location_id"},
+                            [f"USGS-{hit.site_id}" for hit in chunk],
+                        ],
+                    },
+                    {
+                        "op": "=",
+                        "args": [
+                            {"property": "computation_period_identifier"},
+                            _CONTINUOUS_PERIOD,
+                        ],
+                    },
+                ],
+            }
+            try:
+                envelope = await self._request_json(
+                    "POST", url, params=params, cql_body=cql
+                )
+            except UsgsClientError as err:
+                _LOGGER.debug("Could not check search hits for data: %s", err)
+                return (found + hits[start:])[:_MAX_SEARCH_HITS]
+            live = {
+                (feature.get("properties") or {}).get("monitoring_location_id")
+                for feature in envelope.get("features") or []
+            }
+            found.extend(hit for hit in chunk if f"USGS-{hit.site_id}" in live)
+            if len(found) >= _MAX_SEARCH_HITS:
                 break
-        return hits
+        return found[:_MAX_SEARCH_HITS]
 
     # -- capability gating ------------------------------------------------- #
     async def get_site_parameters(self, site_id: str) -> set[str]:

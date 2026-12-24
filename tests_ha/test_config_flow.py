@@ -43,6 +43,7 @@ async def test_user_flow_by_site_number_creates_entry(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     aioclient_mock.post(SEARCH_URL, json=modern_sites_json())
+    aioclient_mock.post(TSM_URL, json=modern_tsm_json("00060"))
 
     result = await _start_user(hass)
     assert result["type"] == FlowResultType.FORM
@@ -105,6 +106,7 @@ async def test_duplicate_site_aborts(
 ) -> None:
     legacy_entry.add_to_hass(hass)
     aioclient_mock.post(SEARCH_URL, json=modern_sites_json())
+    aioclient_mock.post(TSM_URL, json=modern_tsm_json("00060"))
 
     result = await _start_user(hass)
     result = await hass.config_entries.flow.async_configure(

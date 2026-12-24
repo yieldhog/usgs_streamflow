@@ -75,6 +75,7 @@ def modern_tsm_json(*params: str) -> dict:
             {
                 "type": "Feature",
                 "properties": {
+                    "monitoring_location_id": f"USGS-{SITE_ID}",
                     "parameter_code": code,
                     "computation_period_identifier": "Points",
                 },

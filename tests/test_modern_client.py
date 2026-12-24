@@ -141,14 +141,14 @@ class TestSearchSites(unittest.TestCase):
         ]))])
         _ha.set_session(session)
         hits = run(ModernClient(object(), api_key="K").search_sites("delaware"))
-        body = json.loads(session.calls[-1]["data"])
-        self.assertEqual(session.calls[-1]["method"], "POST")
+        body = json.loads(session.calls[0]["data"])
+        self.assertEqual(session.calls[0]["method"], "POST")
         self.assertEqual(body["op"], "and")
         self.assertEqual(body["args"][0]["op"], "like")
         self.assertEqual(body["args"][0]["args"][1], "%DELAWARE%")
         self.assertEqual(body["args"][1]["args"][1], "USGS")
         self.assertEqual(
-            session.calls[-1]["headers"]["Content-Type"], "application/query-cql-json"
+            session.calls[0]["headers"]["Content-Type"], "application/query-cql-json"
         )
         self.assertEqual(hits[0].site_id, "01460595")
         self.assertEqual(hits[0].site_type, "ST")
@@ -163,7 +163,7 @@ class TestSearchSites(unittest.TestCase):
         ]))])
         _ha.set_session(session)
         run(ModernClient(object(), api_key="K").search_sites("potomac", state="md"))
-        body = json.loads(session.calls[-1]["data"])
+        body = json.loads(session.calls[0]["data"])
         arms = {a["args"][0]["property"]: a["args"][1] for a in body["args"]}
         self.assertEqual(arms["monitoring_location_name"], "%POTOMAC%")
         self.assertEqual(arms["agency_code"], "USGS")
@@ -174,7 +174,7 @@ class TestSearchSites(unittest.TestCase):
         session = _ha.FakeSession([_ha.FakeResp(json_data=fc([]))])
         _ha.set_session(session)
         run(ModernClient(object(), api_key="K").search_sites("potomac", state="ZZ"))
-        body = json.loads(session.calls[-1]["data"])
+        body = json.loads(session.calls[0]["data"])
         props = [a["args"][0].get("property") for a in body["args"]]
         self.assertNotIn("state_code", props)  # unknown code -> no state arm
 
@@ -184,7 +184,7 @@ class TestSearchSites(unittest.TestCase):
         ]))])
         _ha.set_session(session)
         run(ModernClient(object(), api_key="K").search_sites("USGS-01460595"))
-        body = json.loads(session.calls[-1]["data"])
+        body = json.loads(session.calls[0]["data"])
         self.assertEqual(body["op"], "=")
         self.assertEqual(body["args"][1], "01460595")
 
