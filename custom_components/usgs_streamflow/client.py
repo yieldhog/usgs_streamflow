@@ -676,6 +676,10 @@ _BACKOFF_BASE_SECONDS = 1.0
 _MAX_RETRY_DELAY_SECONDS = 60.0
 
 
+# Page size for the long daily record: the API's maximum.
+_BULK_PAGE_LIMIT = 50000
+
+
 def _strip_usgs_prefix(value: str) -> str:
     """Strip a leading agency prefix (e.g. 'USGS-') from a location id."""
     return normalize_site_number(value)
@@ -965,6 +969,7 @@ class ModernClient:
             "monitoring_location_id": f"USGS-{site_id}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
+            "skipGeometry": "true",
         }
         features = await self._collect_features(url, request_params)
 
@@ -1014,7 +1019,11 @@ class ModernClient:
             "statistic_id": statistic_id,
             "datetime": f"{start}/{end}",
             "f": "json",
-            "limit": str(_PAGE_LIMIT),
+            # ~11,000 rows for 30 years: one request instead of a dozen, and
+            # only the two properties read below.
+            "limit": str(_BULK_PAGE_LIMIT),
+            "skipGeometry": "true",
+            "properties": "time,value",
         }
         features = await self._collect_features(url, request_params)
 
@@ -1041,6 +1050,8 @@ class ModernClient:
             "datetime": f"{_iso_instant(start)}/{_iso_instant(end)}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
+            "skipGeometry": "true",
+            "properties": "time,value",
         }
         features = await self._collect_features(url, request_params)
 
