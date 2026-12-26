@@ -57,8 +57,10 @@ class TestStaleRate(unittest.TestCase):
     def test_same_observation_repeated_for_hours(self):
         self._rise()
         frozen = usgs.Reading(4.0, START + timedelta(minutes=30))
-        self.assertTrue(self._poll(90, lambda now: frozen))  # ordinary delay
-        self.assertEqual(self._poll(240, lambda now: frozen), [])
+        # A gauge that transmits only every few hours keeps its trend...
+        self.assertTrue(self._poll(270, lambda now: frozen))
+        # ...but past six hours the last answer is too old to repeat.
+        self.assertEqual(self._poll(405, lambda now: frozen), [])
 
     def test_recovers_when_readings_resume(self):
         self._rise()

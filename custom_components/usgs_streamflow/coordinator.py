@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     HISTORY_RETENTION_MINUTES,
     PARAM_ALIASES,
+    RATE_MAX_AGE_MINUTES,
     SUPPORTED_PARAMETERS,
 )
 
@@ -259,9 +260,8 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return []
         newest = buf[-1][0]
         # Measured against the clock as well, for a source that keeps returning
-        # the same old observation.  The allowance is generous because some
-        # gauges only transmit every hour or more.
-        if dt_util.utcnow() - newest > timedelta(minutes=HISTORY_RETENTION_MINUTES):
+        # the same old observation.
+        if dt_util.utcnow() - newest > timedelta(minutes=RATE_MAX_AGE_MINUTES):
             return []
         cutoff = newest - timedelta(minutes=window_minutes)
         return [(t, v) for (t, v) in buf if t >= cutoff]
