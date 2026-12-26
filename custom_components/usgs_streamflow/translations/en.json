@@ -58,7 +58,7 @@
           "scan_interval_minutes": "Update interval (minutes)",
           "enabled_parameters": "Parameters to show",
           "enable_stats": "Percent-of-normal sensors",
-          "backend": "Data source (advanced)"
+          "backend": "Data source"
         },
         "data_description": {
           "api_key": "Optional api.data.gov key for the USGS Water Data OGC API (the default backend). Leave blank to use a shared, rate-limited demo key for light use. Get a free key at {signup_url}. Changing this reloads the integration.",
@@ -77,7 +77,7 @@
     },
     "legacy_backend": {
       "title": "USGS legacy API is being retired",
-      "description": "This gauge still polls the legacy USGS WaterServices API, which USGS is decommissioning (planned for early 2027) — and a future update will remove it entirely. To keep this gauge working, switch it to the Modern backend now: enable **Advanced Mode** in your Home Assistant profile, open the integration's **Configure** dialog, set **Data source** to **Modern**, and add a free api.data.gov key ({signup_url})."
+      "description": "This gauge still polls the legacy USGS WaterServices API, which USGS is decommissioning (planned for early 2027) — and a future update will remove it entirely. To keep this gauge working, switch it to the Modern backend now: open the integration's **Configure** dialog, set **Data source** to **Modern**, and add a free api.data.gov key ({signup_url})."
     }
   },
   "entity": {

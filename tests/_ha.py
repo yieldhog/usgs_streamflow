@@ -175,6 +175,9 @@ class _Coordinatorish:
     def async_set_updated_data(self, data):
         self.data = data
 
+    def async_update_listeners(self):
+        pass
+
     async def async_refresh(self):
         return None
 
@@ -249,6 +252,7 @@ def install_stubs() -> None:
     util.dt = mod(
         "homeassistant.util.dt",
         utcnow=lambda: _state["now"],
+        as_local=lambda value: value.astimezone(_state.get("tz", UTC)),
         UTC=UTC,
         parse_datetime=_parse_datetime,
     )

@@ -21,7 +21,7 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -437,9 +437,8 @@ async def async_setup_entry(
     # (the default), every supported parameter is eligible; the
     # station-reports gating above still limits creation to params that the
     # site actually serves.
-    enabled = set(
-        entry.options.get(CONF_ENABLED_PARAMETERS) or SUPPORTED_PARAMETERS.keys()
-    )
+    selected = entry.options.get(CONF_ENABLED_PARAMETERS)
+    enabled = set(SUPPORTED_PARAMETERS if selected is None else selected)
 
     for description in SENSOR_DESCRIPTIONS:
         if (
@@ -455,36 +454,47 @@ async def async_setup_entry(
             entities.append(USGSRateSensor(coordinator, entry, cfg))
             entities.append(USGSTrendSensor(coordinator, entry, cfg))
 
+    async_add_entities(entities)
+
     # Percent-of-normal / condition sensors (opt-in).  The stats coordinator is
     # present only when the feature is enabled, and its ``params`` are already
     # limited to the stats-eligible parameters this station serves.
     #
-    # Only create sensors for parameters that actually built an envelope.  The
-    # long-term fetch is awaited before this runs, so ``envelopes`` is populated.
-    # This skips parameters USGS has no daily record for — notably gauge height,
-    # which most gauges do not publish as a daily statistic — so we never leave
-    # permanently-unavailable stat entities behind.
-    if stats_coordinator is not None:
-        for param_cd, stats_cfg in stats_coordinator.params.items():
-            if (
-                param_cd in params_to_create
-                and param_cd in enabled
-                and param_cd in stats_coordinator.envelopes
-            ):
-                entities.append(
-                    USGSConditionSensor(stats_coordinator, entry, param_cd)
-                )
-                entities.append(
-                    USGSPercentileSensor(stats_coordinator, entry, param_cd)
-                )
-                # % of Normal only where a ratio to the median is meaningful
-                # (see StatsParamConfig — excluded for datum-relative gauge height).
-                if stats_cfg.percent_of_normal:
-                    entities.append(
-                        USGSPercentOfNormalSensor(stats_coordinator, entry, param_cd)
-                    )
+    # Only create sensors for parameters that actually built an envelope, so
+    # parameters USGS has no daily record for — notably gauge height, which most
+    # gauges do not publish as a daily statistic — never leave
+    # permanently-unavailable stat entities behind.  An envelope can also arrive
+    # after setup (slow or failed first download), so this runs again on every
+    # stats update.  Listening here also keeps the stats coordinator's refresh
+    # timer running while there are no stats entities yet.
+    if stats_coordinator is None:
+        return
+    stats = stats_coordinator
+    added: set[str] = set()
 
-    async_add_entities(entities)
+    @callback
+    def _add_ready_stats_sensors() -> None:
+        new: list[SensorEntity] = []
+        for param_cd, stats_cfg in stats.params.items():
+            if (
+                param_cd in added
+                or param_cd not in params_to_create
+                or param_cd not in enabled
+                or param_cd not in stats.envelopes
+            ):
+                continue
+            added.add(param_cd)
+            new.append(USGSConditionSensor(stats, entry, param_cd))
+            new.append(USGSPercentileSensor(stats, entry, param_cd))
+            # % of Normal only where a ratio to the median is meaningful
+            # (see StatsParamConfig — excluded for datum-relative gauge height).
+            if stats_cfg.percent_of_normal:
+                new.append(USGSPercentOfNormalSensor(stats, entry, param_cd))
+        if new:
+            async_add_entities(new)
+
+    _add_ready_stats_sensors()
+    entry.async_on_unload(stats.async_add_listener(_add_ready_stats_sensors))
 
 
 class USGSStationStatusSensor(

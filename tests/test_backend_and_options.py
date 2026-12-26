@@ -43,9 +43,9 @@ class TestOptionsFlow(unittest.TestCase):
         result = asyncio.run(flow.async_step_init(None))
         return {marker.key for marker in result["schema"].fields}
 
-    def test_backend_only_shown_in_advanced(self):
+    def test_backend_shown_with_or_without_advanced_mode(self):
         self.assertIn("backend", self._form_keys(True))
-        self.assertNotIn("backend", self._form_keys(False))
+        self.assertIn("backend", self._form_keys(False))
 
     def test_core_fields_always_shown(self):
         keys = self._form_keys(False)

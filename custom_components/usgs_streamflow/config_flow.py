@@ -75,6 +75,8 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._sites: list[SiteHit] = []
+        # Saved keys USGS has refused during this flow.
+        self._rejected_keys: set[str] = set()
 
     def _existing_api_key(self) -> str:
         """Return an api.data.gov key from any existing entry, for pre-fill.
@@ -84,9 +86,26 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             key = entry.options.get(CONF_API_KEY) or entry.data.get(CONF_API_KEY)
-            if key:
+            if key and key not in self._rejected_keys:
                 return str(key)
         return ""
+
+    async def _async_search(self, term: str, state: str) -> list[SiteHit]:
+        """Search for sites, getting past a saved key USGS no longer accepts.
+
+        Falls back to another saved key, then the shared DEMO_KEY, so a revoked
+        key can't block adding a gauge.  A refused key is also not pre-filled
+        on the next step.
+        """
+        key = self._existing_api_key()
+        client = ModernClient(self.hass, api_key=key or None)
+        try:
+            return await client.search_sites(term, state=state)
+        except UsgsHttpStatusError as err:
+            if not key or err.status not in (401, 403):
+                raise
+            self._rejected_keys.add(key)
+            return await self._async_search(term, state)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -113,10 +132,7 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     # existing entry's key is reused if present, otherwise the
                     # shared DEMO_KEY covers the single search request. The
                     # personal key is collected when the site is added.
-                    client = ModernClient(
-                        self.hass, api_key=self._existing_api_key() or None
-                    )
-                    sites = await client.search_sites(search_term, state=state_code)
+                    sites = await self._async_search(search_term, state_code)
                 except UsgsClientError as err:
                     # Only treat genuine USGS client/transport failures as
                     # "cannot connect"; let unexpected errors surface as bugs
@@ -192,7 +208,8 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     ),
                     vol.Optional(
-                        CONF_API_KEY, default=self._existing_api_key()
+                        CONF_API_KEY,
+                        description={"suggested_value": self._existing_api_key()},
                     ): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.PASSWORD)
                     ),
@@ -232,10 +249,18 @@ class USGSStreamflowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except UsgsClientError:
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    options={**entry.options, CONF_API_KEY: api_key},
+                # Checked before updating: the listener starts reloading (and is
+                # removed) as soon as the entry changes.
+                has_listener = bool(entry.update_listeners)
+                changed = self.hass.config_entries.async_update_entry(
+                    entry, options={**entry.options, CONF_API_KEY: api_key}
                 )
+                # A loaded entry's update listener reloads it on a change.  An
+                # entry that failed setup has no listener, and an unchanged key
+                # doesn't call one, so schedule the reload for those.
+                if not (changed and has_listener):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -259,17 +284,21 @@ class USGSStreamflowOptionsFlow(config_entries.OptionsFlow):
     ) -> config_entries.ConfigFlowResult:
         """Manage the integration options."""
         if user_input is not None:
-            # Merge over existing options so a field not shown in this form
-            # (e.g. the advanced backend selector when Advanced Mode is off) is
+            # Merge over existing options so a key not shown in this form is
             # preserved rather than dropped.
             new_options = {**self.config_entry.options, **user_input}
+            # Except the key: the frontend leaves out a field the user emptied,
+            # so here a missing key means "clear it".
+            new_options[CONF_API_KEY] = user_input.get(CONF_API_KEY, "")
             return self.async_create_entry(title="", data=new_options)
 
         options = self.config_entry.options
         fields: dict[Any, Any] = {
+            # suggested_value, not default: a default would be filled back in
+            # when the user empties the field.
             vol.Optional(
                 CONF_API_KEY,
-                default=options.get(CONF_API_KEY, ""),
+                description={"suggested_value": options.get(CONF_API_KEY, "")},
             ): TextSelector(
                 TextSelectorConfig(type=TextSelectorType.PASSWORD)
             ),
@@ -308,29 +337,28 @@ class USGSStreamflowOptionsFlow(config_entries.OptionsFlow):
             ): BooleanSelector(),
         }
 
-        # API backend is an advanced choice (the modern API is still alpha), so
-        # only expose it when Home Assistant Advanced Mode is enabled.
-        if self.show_advanced_options:
-            fields[
-                vol.Optional(
-                    CONF_BACKEND,
-                    default=options.get(CONF_BACKEND, BACKEND_LEGACY),
-                )
-            ] = SelectSelector(
-                SelectSelectorConfig(
-                    options=[
-                        SelectOptionDict(
-                            value=BACKEND_LEGACY,
-                            label="Legacy — WaterServices (current, stable)",
-                        ),
-                        SelectOptionDict(
-                            value=BACKEND_MODERN,
-                            label="Modern — Water Data OGC API (beta)",
-                        ),
-                    ],
-                    mode=SelectSelectorMode.DROPDOWN,
-                )
+        # Shown to everyone: legacy entries have to switch before USGS retires
+        # that API, and Home Assistant has deprecated Advanced Mode.
+        fields[
+            vol.Optional(
+                CONF_BACKEND,
+                default=options.get(CONF_BACKEND, BACKEND_LEGACY),
             )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(
+                        value=BACKEND_LEGACY,
+                        label="Legacy — WaterServices (being retired)",
+                    ),
+                    SelectOptionDict(
+                        value=BACKEND_MODERN,
+                        label="Modern — Water Data OGC API",
+                    ),
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
 
         return self.async_show_form(
             step_id="init",

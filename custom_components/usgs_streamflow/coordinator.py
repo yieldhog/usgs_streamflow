@@ -1,6 +1,7 @@
 """DataUpdateCoordinator for USGS Streamflow."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -35,7 +36,8 @@ _LOGGER = logging.getLogger(__name__)
 FETCH_PARAM_LIST = list(SUPPORTED_PARAMETERS) + list(PARAM_ALIASES)
 
 # If the most recent USGS reading is older than this, the station is likely
-# seasonally shut down or decommissioned.
+# seasonally shut down or decommissioned.  The same limit applies to each
+# parameter on its own, so a dead sensor's last reading isn't shown as current.
 STALE_READING_HOURS = 48
 
 
@@ -212,46 +214,60 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
         recent-values endpoint) is logged at debug and skipped — the buffer then
         simply fills the old way over subsequent polls.
         """
-        for param_cd in DERIVED_PARAM_CODES:
-            if self.known_params and param_cd not in self.known_params:
-                continue
+        wanted = [
+            param_cd
+            for param_cd in DERIVED_PARAM_CODES
+            if (not self.known_params or param_cd in self.known_params)
             # Skip seeding a derived parameter the user disabled — its rate/trend
             # sensors won't be created, so the warm-start request is wasted.
-            if self._enabled_params is not None and param_cd not in self._enabled_params:
-                continue
-            try:
-                points = await self._client.get_recent_values(
-                    self.site_id, param_cd, HISTORY_RETENTION_MINUTES
-                )
-                buf = self._history[param_cd]
-                for reading_dt, value in sorted(points):
-                    if buf and reading_dt <= buf[-1][0]:
-                        continue
-                    buf.append((reading_dt, value))
-                if buf:
-                    cutoff = buf[-1][0] - timedelta(
-                        minutes=HISTORY_RETENTION_MINUTES
-                    )
-                    while buf and buf[0][0] < cutoff:
-                        buf.popleft()
-            except Exception as err:  # noqa: BLE001
-                # Seeding is strictly best-effort: it runs outside the poll's
-                # own error handling, so it must never raise.  On any failure the
-                # buffer simply fills the old way over subsequent polls.
-                _LOGGER.debug(
-                    "Skipping rate/trend seed for %s param %s: %s",
-                    self.site_id, param_cd, err,
-                )
+            and (self._enabled_params is None or param_cd in self._enabled_params)
+        ]
+        # Together, not in turn: this runs during entry setup.
+        await asyncio.gather(*(self._seed_param(param_cd) for param_cd in wanted))
+
+    async def _seed_param(self, param_cd: str) -> None:
+        """Load one parameter's recent observations into its buffer."""
+        try:
+            points = await self._client.get_recent_values(
+                self.site_id, param_cd, HISTORY_RETENTION_MINUTES
+            )
+            buf = self._history[param_cd]
+            for reading_dt, value in sorted(points):
+                if buf and reading_dt <= buf[-1][0]:
+                    continue
+                buf.append((reading_dt, value))
+            if buf:
+                cutoff = buf[-1][0] - timedelta(minutes=HISTORY_RETENTION_MINUTES)
+                while buf and buf[0][0] < cutoff:
+                    buf.popleft()
+        except Exception as err:  # noqa: BLE001
+            # Seeding is strictly best-effort: it runs outside the poll's own
+            # error handling, so it must never raise.  On any failure the buffer
+            # simply fills the old way over subsequent polls.
+            _LOGGER.debug(
+                "Skipping rate/trend seed for %s param %s: %s",
+                self.site_id, param_cd, err,
+            )
 
     def recent_points(
         self, param_cd: str, window_minutes: int
     ) -> list[tuple[datetime, float]]:
         """Return buffered (time, value) points within ``window_minutes`` of
-        the most recent observation, oldest first."""
+        the most recent observation, oldest first.
+
+        Empty once the parameter has stopped reporting, so the rate and trend
+        sensors go unknown instead of repeating their last answer."""
         buf = self._history.get(param_cd)
         if not buf:
             return []
+        if self.data is not None and self.data.values.get(param_cd) is None:
+            return []
         newest = buf[-1][0]
+        # Measured against the clock as well, for a source that keeps returning
+        # the same old observation.  The allowance is generous because some
+        # gauges only transmit every hour or more.
+        if dt_util.utcnow() - newest > timedelta(minutes=HISTORY_RETENTION_MINUTES):
+            return []
         cutoff = newest - timedelta(minutes=window_minutes)
         return [(t, v) for (t, v) in buf if t >= cutoff]
 
@@ -348,6 +364,19 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
                     "Station is not reporting current data. "
                     "This gauge may be seasonally decommissioned."
                 )
+
+        # One fresh sensor keeps the station Active, but says nothing about the
+        # others.  Blank any value that is itself too old (USGS keeps serving a
+        # discontinued sensor's final reading); its timestamp stays visible in
+        # the last_reading_time attribute.
+        if not station_offline:
+            for param_cd, reading_dt in reading_times.items():
+                if (
+                    reading_dt is not None
+                    and (now - reading_dt).total_seconds() / 3600
+                    >= STALE_READING_HOURS
+                ):
+                    values[param_cd] = None
 
         return CoordinatorData(
             values=values,

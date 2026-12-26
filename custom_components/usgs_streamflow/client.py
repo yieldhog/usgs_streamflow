@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BACKEND_MODERN,
     DEMO_KEY,
+    PARAM_ALIASES,
     SITE_NUMBER_RE,
     SUPPORTED_PARAMETERS,
     USGS_DV_URL,
@@ -109,6 +110,60 @@ def _value_to_float(raw: Any) -> float | None:
     except (ValueError, TypeError):
         return None
     return None if value == _MISSING_VALUE_SENTINEL else value
+
+
+def _block_recency(entries: list[dict[str, Any]]) -> tuple[datetime, bool]:
+    """Sort key for one sensor's readings: newest timestamp, then has-a-value."""
+    last = entries[-1]
+    when = _parse_iso_datetime(last.get("dateTime"))
+    return (
+        when or datetime.min.replace(tzinfo=dt_util.UTC),
+        _value_to_float(last.get("value")) is not None,
+    )
+
+
+def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """A legacy time series' readings, one list per sensor, current sensor last.
+
+    WaterServices returns one ``values`` block per physical sensor ("method")
+    under the same parameter.  Discontinued sensors keep their final reading,
+    sometimes from years ago, and can be listed first, so position says nothing
+    about which block is current.
+    """
+    blocks = [
+        block["value"] for block in series.get("values") or [] if block.get("value")
+    ]
+    return sorted(blocks, key=_block_recency)
+
+
+# Preference among codes that share one canonical parameter: the canonical code
+# first, then the aliases in the order listed.  Reservoir elevation codes use
+# different vertical datums, so switching between them moves the value by feet.
+_CODE_RANK: dict[str, int] = {code: i for i, code in enumerate(PARAM_ALIASES, 1)}
+# A preferred code only wins while it is this close to the newest candidate.
+_ALIAS_CURRENT_WINDOW = timedelta(hours=48)
+
+
+def _pick_reading(candidates: list[tuple[str, Reading]]) -> Reading:
+    """Choose one reading from the ``(code, reading)`` series for a parameter.
+
+    Deterministic whatever order USGS lists the series in: the preferred code
+    among the current ones, then the newest observation.
+    """
+    oldest = datetime.min.replace(tzinfo=dt_util.UTC)
+    newest = max(reading.reading_time or oldest for _, reading in candidates)
+
+    def order(item: tuple[str, Reading]) -> tuple[bool, int, timedelta, str]:
+        code, reading = item
+        age = newest - (reading.reading_time or oldest)
+        return (
+            age >= _ALIAS_CURRENT_WINDOW,
+            _CODE_RANK.get(code, 0),
+            age,
+            reading.time_series_id or "",
+        )
+
+    return min(candidates, key=order)[1]
 
 
 # --------------------------------------------------------------------------- #
@@ -439,26 +494,25 @@ class LegacyClient:
             # when a gauge is seasonally discontinued.
             return LatestResult(readings={}, station_reporting=False)
 
-        readings: dict[str, Reading] = {}
+        candidates: dict[str, list[tuple[str, Reading]]] = {}
 
         for series in time_series_list:
             try:
-                param_cd = canonical_param(
-                    series["variable"]["variableCode"][0]["value"]
-                )
-                value_list = series["values"][0]["value"]
+                raw_cd = series["variable"]["variableCode"][0]["value"]
+                param_cd = canonical_param(raw_cd)
+                blocks = _sensor_blocks(series)
             except (KeyError, IndexError):
                 continue
 
-            if param_cd is None or not value_list:
+            if param_cd is None or not blocks:
                 # No canonical code, or USGS returned the series header but no
                 # data — the latter is how the API signals "this parameter was
                 # requested but does not exist at this station."  Skip entirely
                 # so no phantom sensor is created for it.
                 continue
 
-            last_entry = value_list[-1]
-            readings[param_cd] = Reading(
+            last_entry = blocks[-1][-1]
+            reading = Reading(
                 value=_value_to_float(last_entry.get("value")),
                 reading_time=_parse_iso_datetime(last_entry.get("dateTime")),
                 approval_status=None,
@@ -467,7 +521,9 @@ class LegacyClient:
                     last_entry.get("qualifiers"), _LEGACY_SEASONAL_QUALIFIER
                 ),
             )
+            candidates.setdefault(param_cd, []).append((raw_cd, reading))
 
+        readings = {code: _pick_reading(found) for code, found in candidates.items()}
         return LatestResult(readings=readings, station_reporting=True)
 
     # -- daily history ----------------------------------------------------- #
@@ -540,15 +596,20 @@ def _parse_daily_values(data: Any) -> list[tuple[date, float]]:
     out: list[tuple[date, float]] = []
     for series in time_series_list:
         try:
-            value_list = series["values"][0]["value"]
+            blocks = _sensor_blocks(series)
         except (KeyError, IndexError):
             continue
-        for entry in value_list:
-            value = _value_to_float(entry.get("value"))
-            day = _parse_iso_date(entry.get("dateTime"))
-            if value is None or day is None:
-                continue
-            out.append((day, value))
+        # A replaced sensor's block holds the older part of the record, so merge
+        # them all.  Where two overlap on a day, the more current sensor wins.
+        by_day: dict[date, float] = {}
+        for entries in blocks:
+            for entry in entries:
+                value = _value_to_float(entry.get("value"))
+                day = _parse_iso_date(entry.get("dateTime"))
+                if value is None or day is None:
+                    continue
+                by_day[day] = value
+        out.extend(by_day.items())
     return out
 
 
@@ -566,10 +627,11 @@ def _parse_instantaneous_series(data: Any) -> list[tuple[datetime, float]]:
     out: list[tuple[datetime, float]] = []
     for series in time_series_list:
         try:
-            value_list = series["values"][0]["value"]
+            blocks = _sensor_blocks(series)
         except (KeyError, IndexError):
             continue
-        for entry in value_list:
+        # One sensor only: interleaving two would corrupt the rate of change.
+        for entry in blocks[-1] if blocks else []:
             value = _value_to_float(entry.get("value"))
             when = _parse_iso_datetime(entry.get("dateTime"))
             if value is None or when is None:
@@ -596,6 +658,11 @@ _CQL_CONTENT_TYPE = "application/query-cql-json"
 # is normally a single page.  We still follow ``next`` links defensively.
 _PAGE_LIMIT = 1000
 _MAX_PAGES = 50
+# Site search: how many hits to return, and how many candidates to check for
+# data in one time-series-metadata request.
+_MAX_SEARCH_HITS = 50
+_SEARCH_CHUNK = 250
+_SEARCH_CHUNK_LIMIT = 50000  # the API's maximum page size
 
 # 429 backoff: retry on rate-limit responses with exponential delay, honoring a
 # Retry-After header when present.  Only HTTP 429 and Retry-After are relied on
@@ -603,6 +670,14 @@ _MAX_PAGES = 50
 # yet confirmed (MIGRATION.md §3.1), so they are not used for control flow.
 _MAX_429_RETRIES = 4
 _BACKOFF_BASE_SECONDS = 1.0
+# The longest wait worth holding a poll, setup or config dialog open for.  A
+# longer Retry-After (api.data.gov quotas are hourly) fails the request instead,
+# and the next scheduled poll tries again.
+_MAX_RETRY_DELAY_SECONDS = 60.0
+
+
+# Page size for the long daily record: the API's maximum.
+_BULK_PAGE_LIMIT = 50000
 
 
 def _strip_usgs_prefix(value: str) -> str:
@@ -680,6 +755,8 @@ class ModernClient:
                         return result
                     if resp.status == 429 and attempt < _MAX_429_RETRIES:
                         retry_delay = _retry_after_seconds(resp, attempt)
+                        if retry_delay > _MAX_RETRY_DELAY_SECONDS:
+                            raise UsgsHttpStatusError(resp.status)
                     else:
                         raise UsgsHttpStatusError(resp.status)
             except UsgsClientError:
@@ -732,6 +809,10 @@ class ModernClient:
         arm (numeric FIPS, verified to constrain results). The config flow
         requires a state for name searches, so this keeps them bounded to that
         state instead of matching the name substring nationwide.
+
+        Only sites with a continuous series are returned (the counterpart of the
+        legacy search's ``hasDataTypeCd=iv``): anything else would be added as a
+        station that never reports.
         """
         url = f"{MODERN_BASE_URL}/collections/monitoring-locations/items"
         candidate = normalize_site_number(term)
@@ -788,9 +869,60 @@ class ModernClient:
                     site_type=props.get("site_type"),
                 )
             )
-            if len(hits) >= 50:
+        # The same number can be listed by more than one agency.
+        unique = {hit.site_id: hit for hit in hits}
+        return await self._with_continuous_data(list(unique.values()))
+
+    async def _with_continuous_data(self, hits: list[SiteHit]) -> list[SiteHit]:
+        """Keep the first ``_MAX_SEARCH_HITS`` hits that have a continuous series.
+
+        If the check itself fails, the unchecked hits are returned rather than
+        failing a search that already succeeded.
+        """
+        url = f"{MODERN_BASE_URL}/collections/time-series-metadata/items"
+        params = {
+            "f": "json",
+            "limit": str(_SEARCH_CHUNK_LIMIT),
+            "skipGeometry": "true",
+            "properties": "monitoring_location_id",
+        }
+        found: list[SiteHit] = []
+        for start in range(0, len(hits), _SEARCH_CHUNK):
+            chunk = hits[start:start + _SEARCH_CHUNK]
+            cql: dict[str, Any] = {
+                "op": "and",
+                "args": [
+                    {
+                        "op": "in",
+                        "args": [
+                            {"property": "monitoring_location_id"},
+                            [f"USGS-{hit.site_id}" for hit in chunk],
+                        ],
+                    },
+                    {
+                        "op": "=",
+                        "args": [
+                            {"property": "computation_period_identifier"},
+                            _CONTINUOUS_PERIOD,
+                        ],
+                    },
+                ],
+            }
+            try:
+                envelope = await self._request_json(
+                    "POST", url, params=params, cql_body=cql
+                )
+            except UsgsClientError as err:
+                _LOGGER.debug("Could not check search hits for data: %s", err)
+                return (found + hits[start:])[:_MAX_SEARCH_HITS]
+            live = {
+                (feature.get("properties") or {}).get("monitoring_location_id")
+                for feature in envelope.get("features") or []
+            }
+            found.extend(hit for hit in chunk if f"USGS-{hit.site_id}" in live)
+            if len(found) >= _MAX_SEARCH_HITS:
                 break
-        return hits
+        return found[:_MAX_SEARCH_HITS]
 
     # -- capability gating ------------------------------------------------- #
     async def get_site_parameters(self, site_id: str) -> set[str]:
@@ -828,8 +960,8 @@ class ModernClient:
 
         Queries latest-continuous for the location (URL-param equality on
         ``monitoring_location_id`` is verified — §3.3) and keeps the requested
-        parameters.  When a parameter has more than one series, the most recent
-        observation wins.
+        parameters.  When a parameter has more than one series, see
+        :func:`_pick_reading`.
         """
         wanted = set(params)
         url = f"{MODERN_BASE_URL}/collections/latest-continuous/items"
@@ -837,10 +969,11 @@ class ModernClient:
             "monitoring_location_id": f"USGS-{site_id}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
+            "skipGeometry": "true",
         }
         features = await self._collect_features(url, request_params)
 
-        readings: dict[str, Reading] = {}
+        candidates: dict[str, list[tuple[str, Reading]]] = {}
         for feature in features:
             props = feature.get("properties") or {}
             raw_cd = props.get("parameter_code")
@@ -851,15 +984,9 @@ class ModernClient:
             param_cd = canonical_param(raw_cd)
             if param_cd is None:
                 continue
-            reading_dt = _parse_iso_datetime(props.get("time"))
-            existing = readings.get(param_cd)
-            if existing is not None and not _is_newer(
-                reading_dt, existing.reading_time
-            ):
-                continue
-            readings[param_cd] = Reading(
+            reading = Reading(
                 value=_value_to_float(props.get("value")),
-                reading_time=reading_dt,
+                reading_time=_parse_iso_datetime(props.get("time")),
                 approval_status=props.get("approval_status"),
                 qualifier=props.get("qualifier"),
                 statistic_id=props.get("statistic_id"),
@@ -868,6 +995,8 @@ class ModernClient:
                     props.get("qualifier"), _MODERN_SEASONAL_QUALIFIER
                 ),
             )
+            candidates.setdefault(param_cd, []).append((raw_cd, reading))
+        readings = {code: _pick_reading(found) for code, found in candidates.items()}
 
         # Any features at all means the station is reporting; an empty collection
         # mirrors the legacy "no time series" signal for a discontinued gauge.
@@ -890,7 +1019,11 @@ class ModernClient:
             "statistic_id": statistic_id,
             "datetime": f"{start}/{end}",
             "f": "json",
-            "limit": str(_PAGE_LIMIT),
+            # ~11,000 rows for 30 years: one request instead of a dozen, and
+            # only the two properties read below.
+            "limit": str(_BULK_PAGE_LIMIT),
+            "skipGeometry": "true",
+            "properties": "time,value",
         }
         features = await self._collect_features(url, request_params)
 
@@ -917,6 +1050,8 @@ class ModernClient:
             "datetime": f"{_iso_instant(start)}/{_iso_instant(end)}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
+            "skipGeometry": "true",
+            "properties": "time,value",
         }
         features = await self._collect_features(url, request_params)
 
@@ -945,15 +1080,6 @@ def _retry_after_seconds(resp: aiohttp.ClientResponse, attempt: int) -> float:
         except (ValueError, TypeError):
             pass
     return _BACKOFF_BASE_SECONDS * float(2 ** attempt)
-
-
-def _is_newer(new_dt: datetime | None, old_dt: datetime | None) -> bool:
-    """True if ``new_dt`` is strictly newer than ``old_dt`` (None = oldest)."""
-    if new_dt is None:
-        return False
-    if old_dt is None:
-        return True
-    return new_dt > old_dt
 
 
 # --------------------------------------------------------------------------- #
