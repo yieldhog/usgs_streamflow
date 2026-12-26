@@ -25,8 +25,8 @@ DEMO_KEY = "DEMO_KEY"
 # translation placeholder (hassfest forbids literal URLs in translation strings).
 API_SIGNUP_URL = "https://api.data.gov/signup/"
 
-# Which API backend a config entry polls.  Advanced per-entry option; defaults
-# to legacy so existing entries are unaffected until explicitly switched.
+# Which API backend a config entry polls.  New entries are created on modern; an
+# entry without the option predates it and stays on legacy until switched.
 CONF_BACKEND = "backend"
 BACKEND_LEGACY = "legacy"
 BACKEND_MODERN = "modern"
@@ -72,8 +72,8 @@ STATS_REFRESH_DAYS = 30
 STATS_MIN_SAMPLES = 5
 
 # Upper bound (seconds) on how long the initial stats-envelope build may block
-# entry setup.  Past this, setup continues without waiting and the stats
-# coordinator finishes building on its normal refresh cycle.  Chosen to comfortably
+# entry setup.  Past this, setup continues without waiting while the build
+# finishes in the background.  Chosen to comfortably
 # cover a normal multi-parameter build while staying well under HA's setup timeout.
 STATS_SETUP_TIMEOUT_SECONDS = 30
 
@@ -89,6 +89,10 @@ MAX_SCAN_INTERVAL_MINUTES = 1440
 # so a full window is available even when transmissions arrive in bursts.
 DERIVED_RATE_WINDOW_MINUTES = 60
 HISTORY_RETENTION_MINUTES = 180
+# Rate and trend go unknown once the newest observation is older than this.  Most
+# gauges transmit about hourly, but some only every few hours; a shorter limit
+# would make those flicker to unknown between transmissions.
+RATE_MAX_AGE_MINUTES = 360
 # Require at least this much elapsed time between the oldest and newest
 # samples before reporting a rate, so a pair of near-simultaneous readings
 # can't produce an enormous extrapolated value.

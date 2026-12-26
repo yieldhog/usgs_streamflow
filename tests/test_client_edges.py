@@ -10,6 +10,7 @@ from custom_components.usgs_streamflow.client import (
     UsgsCommunicationError,
     UsgsHttpStatusError,
     UsgsResponseFormatError,
+    _is_newer,
     _parse_daily_values,
     _parse_instantaneous_series,
     _parse_iso_date,
@@ -175,6 +176,12 @@ class TestClientHelpers(unittest.TestCase):
         resp = types.SimpleNamespace(headers={"Retry-After": "soon"})
         # Non-numeric header -> exponential backoff, not a crash.
         self.assertGreater(_retry_after_seconds(resp, 0), 0)
+
+    def test_is_newer_none_handling(self):
+        self.assertFalse(_is_newer(None, None))
+        from datetime import datetime
+        dt = datetime(2026, 1, 1, tzinfo=UTC)
+        self.assertTrue(_is_newer(dt, None))
 
 
 class TestModernEdges(unittest.TestCase):

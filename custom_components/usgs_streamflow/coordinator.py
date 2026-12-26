@@ -1,7 +1,6 @@
 """DataUpdateCoordinator for USGS Streamflow."""
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -25,6 +24,7 @@ from .const import (
     DOMAIN,
     HISTORY_RETENTION_MINUTES,
     PARAM_ALIASES,
+    RATE_MAX_AGE_MINUTES,
     SUPPORTED_PARAMETERS,
 )
 
@@ -214,40 +214,36 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
         recent-values endpoint) is logged at debug and skipped — the buffer then
         simply fills the old way over subsequent polls.
         """
-        wanted = [
-            param_cd
-            for param_cd in DERIVED_PARAM_CODES
-            if (not self.known_params or param_cd in self.known_params)
+        for param_cd in DERIVED_PARAM_CODES:
+            if self.known_params and param_cd not in self.known_params:
+                continue
             # Skip seeding a derived parameter the user disabled — its rate/trend
             # sensors won't be created, so the warm-start request is wasted.
-            and (self._enabled_params is None or param_cd in self._enabled_params)
-        ]
-        # Together, not in turn: this runs during entry setup.
-        await asyncio.gather(*(self._seed_param(param_cd) for param_cd in wanted))
-
-    async def _seed_param(self, param_cd: str) -> None:
-        """Load one parameter's recent observations into its buffer."""
-        try:
-            points = await self._client.get_recent_values(
-                self.site_id, param_cd, HISTORY_RETENTION_MINUTES
-            )
-            buf = self._history[param_cd]
-            for reading_dt, value in sorted(points):
-                if buf and reading_dt <= buf[-1][0]:
-                    continue
-                buf.append((reading_dt, value))
-            if buf:
-                cutoff = buf[-1][0] - timedelta(minutes=HISTORY_RETENTION_MINUTES)
-                while buf and buf[0][0] < cutoff:
-                    buf.popleft()
-        except Exception as err:  # noqa: BLE001
-            # Seeding is strictly best-effort: it runs outside the poll's own
-            # error handling, so it must never raise.  On any failure the buffer
-            # simply fills the old way over subsequent polls.
-            _LOGGER.debug(
-                "Skipping rate/trend seed for %s param %s: %s",
-                self.site_id, param_cd, err,
-            )
+            if self._enabled_params is not None and param_cd not in self._enabled_params:
+                continue
+            try:
+                points = await self._client.get_recent_values(
+                    self.site_id, param_cd, HISTORY_RETENTION_MINUTES
+                )
+                buf = self._history[param_cd]
+                for reading_dt, value in sorted(points):
+                    if buf and reading_dt <= buf[-1][0]:
+                        continue
+                    buf.append((reading_dt, value))
+                if buf:
+                    cutoff = buf[-1][0] - timedelta(
+                        minutes=HISTORY_RETENTION_MINUTES
+                    )
+                    while buf and buf[0][0] < cutoff:
+                        buf.popleft()
+            except Exception as err:  # noqa: BLE001
+                # Seeding is strictly best-effort: it runs outside the poll's
+                # own error handling, so it must never raise.  On any failure the
+                # buffer simply fills the old way over subsequent polls.
+                _LOGGER.debug(
+                    "Skipping rate/trend seed for %s param %s: %s",
+                    self.site_id, param_cd, err,
+                )
 
     def recent_points(
         self, param_cd: str, window_minutes: int
@@ -264,9 +260,8 @@ class USGSStreamflowCoordinator(DataUpdateCoordinator[CoordinatorData]):
             return []
         newest = buf[-1][0]
         # Measured against the clock as well, for a source that keeps returning
-        # the same old observation.  The allowance is generous because some
-        # gauges only transmit every hour or more.
-        if dt_util.utcnow() - newest > timedelta(minutes=HISTORY_RETENTION_MINUTES):
+        # the same old observation.
+        if dt_util.utcnow() - newest > timedelta(minutes=RATE_MAX_AGE_MINUTES):
             return []
         cutoff = newest - timedelta(minutes=window_minutes)
         return [(t, v) for (t, v) in buf if t >= cutoff]

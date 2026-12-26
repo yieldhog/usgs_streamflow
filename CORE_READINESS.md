@@ -47,8 +47,8 @@ badge and the code land in the same PR.
       test framework). An HA-harness suite lives in `tests_ha/` (config-flow,
       reauth, options, setup/unload/reauth lifecycle, diagnostics) alongside the
       dependency-free `tests/` logic suite, and a **CI job** (`HA harness tests`
-      in `.github/workflows/tests.yml`) runs it with coverage — **green across
-      Python 3.11–3.13**. Run locally with
+      in `.github/workflows/tests.yml`) runs it with coverage on Python 3.13; the
+      logic suite runs on Python 3.11–3.13. Run locally with
       `pip install -r requirements_test.txt && pytest`. (Combined coverage is
       enforced at ≥95% in CI.)
 - [ ] ✅ No third-party runtime requirements (`requirements: []`) — nothing to
@@ -170,7 +170,8 @@ badge and the code land in the same PR.
       redundant. Revisit if API key/backend move out of options.
 - [x] ✅ **repair-issues** — a WARNING repair issue is raised when the Modern
       backend polls on the shared, rate-limited DEMO_KEY (cleared when a key is
-      set, on Legacy, or on removal).
+      set, on Legacy, or on removal), and another when an entry still polls the
+      retiring Legacy backend (cleared when it switches to Modern).
 - [x] ➖ **stale-devices** — single device per entry, removed on unload (exempt).
 
 ---
@@ -195,7 +196,8 @@ Not IQS rules by name, but core review scrutinizes these — current state:
 - ✅ All USGS calls raise typed `UsgsClientError` subclasses; the coordinator
       translates them to `UpdateFailed` (→ `ConfigEntryNotReady` on first poll).
 - ✅ The percent-of-normal envelope fetch is best-effort: a failure is logged and
-      never blocks setup; the cached envelope is kept and retried later.
+      never blocks setup; the cached envelope is kept and retried at the next 12-hour check, and
+      its sensors are added when it succeeds.
 - ✅ Rate/trend warm-start (`_seed_history`) is fully non-fatal — it runs outside
       the poll's error handling, so it catches everything and can never fail a
       poll.

@@ -34,7 +34,7 @@ jobs:
           cd custom_components/usgs_streamflow
           zip -r usgs_streamflow.zip . -x '*__pycache__*' '*.pyc'
       - name: Attach the zip to the release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: custom_components/usgs_streamflow/usgs_streamflow.zip

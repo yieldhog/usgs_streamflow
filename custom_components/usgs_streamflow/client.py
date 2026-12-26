@@ -26,7 +26,6 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BACKEND_MODERN,
     DEMO_KEY,
-    PARAM_ALIASES,
     SITE_NUMBER_RE,
     SUPPORTED_PARAMETERS,
     USGS_DV_URL,
@@ -112,14 +111,9 @@ def _value_to_float(raw: Any) -> float | None:
     return None if value == _MISSING_VALUE_SENTINEL else value
 
 
-def _block_recency(entries: list[dict[str, Any]]) -> tuple[datetime, bool]:
-    """Sort key for one sensor's readings: newest timestamp, then has-a-value."""
-    last = entries[-1]
-    when = _parse_iso_datetime(last.get("dateTime"))
-    return (
-        when or datetime.min.replace(tzinfo=dt_util.UTC),
-        _value_to_float(last.get("value")) is not None,
-    )
+# A sensor counts as current while its last reading is this close to the newest
+# one USGS returned for the same parameter.
+_CURRENT_SENSOR_WINDOW = timedelta(hours=48)
 
 
 def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
@@ -127,43 +121,33 @@ def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
 
     WaterServices returns one ``values`` block per physical sensor ("method")
     under the same parameter.  Discontinued sensors keep their final reading,
-    sometimes from years ago, and can be listed first, so position says nothing
-    about which block is current.
+    sometimes from years ago, and can be listed first, so position alone says
+    nothing about which block is current.
+
+    When several sensors are current, the first one listed wins (skipping any
+    without a value).  Picking the newest instead would switch between two live
+    sensors whenever one happened to report a little later than the other.
     """
     blocks = [
         block["value"] for block in series.get("values") or [] if block.get("value")
     ]
-    return sorted(blocks, key=_block_recency)
-
-
-# Preference among codes that share one canonical parameter: the canonical code
-# first, then the aliases in the order listed.  Reservoir elevation codes use
-# different vertical datums, so switching between them moves the value by feet.
-_CODE_RANK: dict[str, int] = {code: i for i, code in enumerate(PARAM_ALIASES, 1)}
-# A preferred code only wins while it is this close to the newest candidate.
-_ALIAS_CURRENT_WINDOW = timedelta(hours=48)
-
-
-def _pick_reading(candidates: list[tuple[str, Reading]]) -> Reading:
-    """Choose one reading from the ``(code, reading)`` series for a parameter.
-
-    Deterministic whatever order USGS lists the series in: the preferred code
-    among the current ones, then the newest observation.
-    """
+    if not blocks:
+        return []
     oldest = datetime.min.replace(tzinfo=dt_util.UTC)
-    newest = max(reading.reading_time or oldest for _, reading in candidates)
+    times = [_parse_iso_datetime(b[-1].get("dateTime")) or oldest for b in blocks]
+    newest = max(times)
 
-    def order(item: tuple[str, Reading]) -> tuple[bool, int, timedelta, str]:
-        code, reading = item
-        age = newest - (reading.reading_time or oldest)
+    def order(index: int) -> tuple[bool, bool, int, datetime]:
+        current = newest - times[index] < _CURRENT_SENSOR_WINDOW
+        has_value = _value_to_float(blocks[index][-1].get("value")) is not None
         return (
-            age >= _ALIAS_CURRENT_WINDOW,
-            _CODE_RANK.get(code, 0),
-            age,
-            reading.time_series_id or "",
+            current,
+            current and has_value,
+            -index if current else 0,
+            times[index],
         )
 
-    return min(candidates, key=order)[1]
+    return [blocks[i] for i in sorted(range(len(blocks)), key=order)]
 
 
 # --------------------------------------------------------------------------- #
@@ -494,12 +478,13 @@ class LegacyClient:
             # when a gauge is seasonally discontinued.
             return LatestResult(readings={}, station_reporting=False)
 
-        candidates: dict[str, list[tuple[str, Reading]]] = {}
+        readings: dict[str, Reading] = {}
 
         for series in time_series_list:
             try:
-                raw_cd = series["variable"]["variableCode"][0]["value"]
-                param_cd = canonical_param(raw_cd)
+                param_cd = canonical_param(
+                    series["variable"]["variableCode"][0]["value"]
+                )
                 blocks = _sensor_blocks(series)
             except (KeyError, IndexError):
                 continue
@@ -512,7 +497,7 @@ class LegacyClient:
                 continue
 
             last_entry = blocks[-1][-1]
-            reading = Reading(
+            readings[param_cd] = Reading(
                 value=_value_to_float(last_entry.get("value")),
                 reading_time=_parse_iso_datetime(last_entry.get("dateTime")),
                 approval_status=None,
@@ -521,9 +506,7 @@ class LegacyClient:
                     last_entry.get("qualifiers"), _LEGACY_SEASONAL_QUALIFIER
                 ),
             )
-            candidates.setdefault(param_cd, []).append((raw_cd, reading))
 
-        readings = {code: _pick_reading(found) for code, found in candidates.items()}
         return LatestResult(readings=readings, station_reporting=True)
 
     # -- daily history ----------------------------------------------------- #
@@ -674,10 +657,6 @@ _BACKOFF_BASE_SECONDS = 1.0
 # longer Retry-After (api.data.gov quotas are hourly) fails the request instead,
 # and the next scheduled poll tries again.
 _MAX_RETRY_DELAY_SECONDS = 60.0
-
-
-# Page size for the long daily record: the API's maximum.
-_BULK_PAGE_LIMIT = 50000
 
 
 def _strip_usgs_prefix(value: str) -> str:
@@ -960,8 +939,8 @@ class ModernClient:
 
         Queries latest-continuous for the location (URL-param equality on
         ``monitoring_location_id`` is verified — §3.3) and keeps the requested
-        parameters.  When a parameter has more than one series, see
-        :func:`_pick_reading`.
+        parameters.  When a parameter has more than one series, the most recent
+        observation wins.
         """
         wanted = set(params)
         url = f"{MODERN_BASE_URL}/collections/latest-continuous/items"
@@ -969,11 +948,10 @@ class ModernClient:
             "monitoring_location_id": f"USGS-{site_id}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
-            "skipGeometry": "true",
         }
         features = await self._collect_features(url, request_params)
 
-        candidates: dict[str, list[tuple[str, Reading]]] = {}
+        readings: dict[str, Reading] = {}
         for feature in features:
             props = feature.get("properties") or {}
             raw_cd = props.get("parameter_code")
@@ -984,9 +962,15 @@ class ModernClient:
             param_cd = canonical_param(raw_cd)
             if param_cd is None:
                 continue
-            reading = Reading(
+            reading_dt = _parse_iso_datetime(props.get("time"))
+            existing = readings.get(param_cd)
+            if existing is not None and not _is_newer(
+                reading_dt, existing.reading_time
+            ):
+                continue
+            readings[param_cd] = Reading(
                 value=_value_to_float(props.get("value")),
-                reading_time=_parse_iso_datetime(props.get("time")),
+                reading_time=reading_dt,
                 approval_status=props.get("approval_status"),
                 qualifier=props.get("qualifier"),
                 statistic_id=props.get("statistic_id"),
@@ -995,8 +979,6 @@ class ModernClient:
                     props.get("qualifier"), _MODERN_SEASONAL_QUALIFIER
                 ),
             )
-            candidates.setdefault(param_cd, []).append((raw_cd, reading))
-        readings = {code: _pick_reading(found) for code, found in candidates.items()}
 
         # Any features at all means the station is reporting; an empty collection
         # mirrors the legacy "no time series" signal for a discontinued gauge.
@@ -1019,11 +1001,7 @@ class ModernClient:
             "statistic_id": statistic_id,
             "datetime": f"{start}/{end}",
             "f": "json",
-            # ~11,000 rows for 30 years: one request instead of a dozen, and
-            # only the two properties read below.
-            "limit": str(_BULK_PAGE_LIMIT),
-            "skipGeometry": "true",
-            "properties": "time,value",
+            "limit": str(_PAGE_LIMIT),
         }
         features = await self._collect_features(url, request_params)
 
@@ -1050,8 +1028,6 @@ class ModernClient:
             "datetime": f"{_iso_instant(start)}/{_iso_instant(end)}",
             "f": "json",
             "limit": str(_PAGE_LIMIT),
-            "skipGeometry": "true",
-            "properties": "time,value",
         }
         features = await self._collect_features(url, request_params)
 
@@ -1082,6 +1058,15 @@ def _retry_after_seconds(resp: aiohttp.ClientResponse, attempt: int) -> float:
     return _BACKOFF_BASE_SECONDS * float(2 ** attempt)
 
 
+def _is_newer(new_dt: datetime | None, old_dt: datetime | None) -> bool:
+    """True if ``new_dt`` is strictly newer than ``old_dt`` (None = oldest)."""
+    if new_dt is None:
+        return False
+    if old_dt is None:
+        return True
+    return new_dt > old_dt
+
+
 # --------------------------------------------------------------------------- #
 # Backend selection
 # --------------------------------------------------------------------------- #
@@ -1091,8 +1076,7 @@ def build_client(
     """Construct the client for the configured backend.
 
     Defaults to the legacy backend for any value other than the modern one, so
-    an unknown/missing setting can never accidentally route an entry onto the
-    alpha API.
+    an unknown/missing setting never moves an existing entry to another API.
     """
     if backend == BACKEND_MODERN:
         return ModernClient(hass, api_key=api_key)

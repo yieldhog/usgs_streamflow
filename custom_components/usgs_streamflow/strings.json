@@ -9,7 +9,7 @@
           "state_code": "State code"
         },
         "data_description": {
-          "search_term": "Part of a stream name (e.g. \"Bear Creek\") or a USGS 8-digit site number",
+          "search_term": "Part of a stream name (e.g. \"Bear Creek\") or a USGS site number (6 to 15 digits)",
           "state_code": "Required for name searches \u2014 two-letter US state abbreviation (e.g. CO, CA, WA). Not needed when entering a site number directly."
         }
       },
@@ -38,7 +38,7 @@
     "error": {
       "cannot_connect": "Could not reach the USGS API. Check your internet connection.",
       "invalid_auth": "The USGS API rejected that key. Check the api.data.gov key and try again.",
-      "no_sites_found": "No active stream gauges matched. Try a broader name or a different state code.",
+      "no_sites_found": "No gauges with continuous (real-time) data matched. Try a broader name or a different state code, and check that the gauge reports real-time data.",
       "search_required": "Please enter a stream name or site number.",
       "state_required_for_name_search": "A state code is required when searching by name (e.g. CO). To search nationwide, enter a site number directly instead.",
       "unknown": "An unexpected error occurred."
@@ -64,7 +64,7 @@
           "api_key": "Optional api.data.gov key for the USGS Water Data OGC API (the default backend). Leave blank to use a shared, rate-limited demo key for light use. Get a free key at {signup_url}. Changing this reloads the integration.",
           "scan_interval_minutes": "How often to poll USGS. Instantaneous data refreshes about every 15 minutes, so lower values add load without new data.",
           "enabled_parameters": "Unchecked parameters won't create sensors even if the station reports them. Changing this reloads the integration.",
-          "enable_stats": "Add Condition, Percentile, and % of Normal sensors for discharge and depth-to-water by comparing the live reading to ~30 years of daily history (the USGS WaterWatch / Groundwater Watch view). The first build downloads the long-term record per gauge, then caches it. Changing this reloads the integration.",
+          "enable_stats": "Add Condition, Percentile, and % of Normal sensors for discharge, depth-to-water, and gauge height (Condition and Percentile only) by comparing the live reading to ~30 years of daily history (the USGS WaterWatch / Groundwater Watch view). The first build downloads the long-term record per gauge, then caches it. Changing this reloads the integration.",
           "backend": "Which USGS API to poll. Modern (Water Data OGC API) is the default for new sites and works best with a free api.data.gov key. Legacy (WaterServices) is deprecated — USGS is retiring it — and a future release removes it. Changing this reloads the integration."
         }
       }

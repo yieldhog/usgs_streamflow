@@ -2,7 +2,9 @@
 
 **Status:** Phases A–E in progress. As of **v1.4.0**, the **modern** backend is
 the **default for new installs**, site search runs on the modern OGC API, and
-existing legacy entries keep working but raise a deprecation Repair issue. Legacy
+existing legacy entries keep working but raise a deprecation Repair issue. As of
+**v1.4.3**, the per-entry **Data source** selector is shown to everyone rather than
+only in Advanced Mode, and site search only returns sites with continuous data. Legacy
 is removed in a later **v2.0.0** (reauth-to-add-key migration). Gate 0 items are
 all re-verified live (see §11).
 **Last verified:** 2026-08-15 (Gate 0 items re-confirmed live; see §11)
@@ -355,6 +357,8 @@ and [§9](#9-verification-log)):
   OGC API (keyless via DEMO_KEY, with the verified state-code filter); legacy
   entries kept on legacy but raised a **deprecation Repair issue**; `LegacyClient`
   retained as a runtime fallback; "beta" framing dropped.
+- ✅ **v1.4.3:** backend selector no longer needs Advanced Mode, so every legacy
+  user can find it; site search filtered to sites with continuous data.
 - 🔜 **v2.0.0:** `async_migrate_entry` flips remaining legacy entries to modern;
   entries without a personal key get a **reauth prompt**; remove `LegacyClient`,
   the backend selector, and legacy tests. Land well before the **Q1 2027**
@@ -389,8 +393,12 @@ All requests include `f=json` and the API key (`X-Api-Key` header preferred;
 
 - ⚙️ Uppercase the user's term before wrapping in `%…%` (USGS-operated names are
   uppercase; `LIKE` is case-sensitive; `CASEI` unsupported).
-- ⚙️ Optionally add a third `and` arm on `state_code` **only after** confirming its
-  units (⚠️ unconfirmed).
+- ✅ Add a third `and` arm on `state_code`, which is **numeric FIPS** (see §11).
+- ✅ (v1.4.3) Keep only sites that have a continuous series, the counterpart of
+  the legacy `hasDataTypeCd=iv` filter: POST CQL2 to `time-series-metadata` with
+  `in` on `monitoring_location_id` (up to 250 sites per request) and
+  `computation_period_identifier = 'Points'`. This checks that a series exists,
+  not that it is still current. If the check fails, the unfiltered hits are used.
 - Map each feature → `SiteHit{site_id = strip "USGS-" from monitoring_location_id
   (or monitoring_location_number), site_name = monitoring_location_name,
   site_type = site_type}`.
@@ -567,7 +575,7 @@ curl -s "https://api.waterdata.usgs.gov/ogcapi/v0/collections/time-series-metada
 | `v0 → v1` URL change while alpha | ✅ known | Base URL isolated in `client.py`; one-file edit |
 | `state_code` filter on `monitoring-locations` | ✅ **resolved (2026-08-15)** | `state_code` is **numeric FIPS**; a **CQL2 `=state_code`** arm constrains results (verified: `=24` → only Maryland). `ModernClient.search_sites` converts the flow's postal code → FIPS via `_STATE_TO_FIPS` and adds the arm. The URL-param form remains unreliable — do not use it. |
 | Modern missing-data representation (sentinel vs absent) | ✅ **resolved (2026-08-15)** | The API **omits** parameters a site doesn't report (0 features), no `-999999` sentinel (verified at the Wickford gage). The client already maps absent/`-999999`/non-numeric → `None`. |
-| Exact rate-limit numbers / header names | ✅ **understood (2026-08-15)** | No proactive `X-RateLimit-*` headers are exposed on 200s; rely on reactive **429 + `Retry-After`** backoff (already implemented). A personal api.data.gov key is needed for multi-site (DEMO_KEY ≈ 30/hr). |
+| Exact rate-limit numbers / header names | ✅ **understood (2026-08-15)** | No proactive `X-RateLimit-*` headers are exposed on 200s; rely on reactive **429 + `Retry-After`** backoff (already implemented; since v1.4.3 a `Retry-After` over 60 s fails the request and the next poll retries). A personal api.data.gov key is needed for multi-site (DEMO_KEY ≈ 30/hr). |
 | Statistics/percentile API | ✅ done | Shipped as the opt-in percent-of-normal feature (daily/continuous endpoints, §7.4/7.5). |
 | Name search strictness (case-sensitive, USGS-only) | ✅ understood | Uppercase term; document the UX in the config flow |
 

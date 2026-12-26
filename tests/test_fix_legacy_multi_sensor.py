@@ -51,6 +51,18 @@ class TestLatest(unittest.TestCase):
         reading = self._reading(block((NEW, "-999999")), block((NEW, "6.5")))
         self.assertEqual(reading.value, 6.5)
 
+    def test_two_live_sensors_do_not_alternate(self):
+        earlier = "2026-06-11T03:15:00.000-04:00"
+        for first, second in ((earlier, NEW), (NEW, earlier), (NEW, NEW)):
+            reading = self._reading(block((first, "6.5")), block((second, "9.9")))
+            self.assertEqual(reading.value, 6.5)
+
+    def test_live_sensors_after_a_dead_one_use_the_first_live_one(self):
+        reading = self._reading(
+            block((OLD, "24.3")), block((NEW, "6.5")), block((NEW, "9.9"))
+        )
+        self.assertEqual(reading.value, 6.5)
+
     def test_no_data_in_any_block_creates_no_reading(self):
         self.assertIsNone(self._reading(block(), block()))
 
