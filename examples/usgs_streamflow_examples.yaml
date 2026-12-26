@@ -146,6 +146,7 @@ template:
           {% elif r < -0.05 %} Falling
           {% else %} Steady
           {% endif %}
+        availability: "{{ has_value('sensor.my_stream_rate_of_rise') }}"
         icon: >
           {% set r = states('sensor.my_stream_rate_of_rise') | float(0) %}
           {% if r > 0.05 %} mdi:trending-up

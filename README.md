@@ -50,7 +50,7 @@ legacy backend keep working but are deprecated — see
   - [Entity attributes](#entity-attributes)
 - [Data sources](#data-sources)
   - [Getting an API key (modern backend)](#getting-an-api-key-modern-backend)
-  - [Trying the modern backend / comparing them](#trying-the-modern-backend--comparing-them)
+  - [Switching an existing legacy site to Modern](#switching-an-existing-legacy-site-to-modern)
 - [Seasonal & offline handling](#seasonal--offline-handling)
 - [Dashboard card](#dashboard-card)
 - [Automation examples](#automation-examples)
@@ -62,8 +62,9 @@ legacy backend keep working but are deprecated — see
 
 ## Features
 
-- **Search by name or site number** — find any active USGS monitoring location
-  from the setup wizard, across all site types (not just streams).
+- **Search by name or site number** — find USGS monitoring locations with
+  continuous (real-time) data from the setup wizard, across all site types (not
+  just streams).
 - **Up to 21 measurement sensors per site**, created only where the site
   actually reports them:
   - **Flow & level** — discharge, gauge height, tidally-filtered discharge,
@@ -80,6 +81,8 @@ legacy backend keep working but are deprecated — see
   inverted (gauge height gets Condition + Percentile only).
 - **Station Status sensor** — `Active` or `Offline`, with a reason, so seasonal
   and winter shutdowns are handled cleanly.
+- **No stale readings** — a sensor whose last reading is more than 48 hours old
+  shows `unknown`, even while the rest of the station is live.
 - **No phantom entities** — a sensor is created only for a parameter the site
   genuinely serves.
 - **Per-site configuration** — poll interval and which parameters become sensors.
@@ -193,15 +196,15 @@ This integration follows standard Home Assistant removal — no extra cleanup.
      [USGS National Water Dashboard](https://dashboard.waterdata.usgs.gov/) or a
      site's page at `https://waterdata.usgs.gov/monitoring-location/<site_id>/`
      to see exactly which parameters it reports.
+   Only sites with a continuous (real-time) data series are listed, up to 50.
 4. Pick your site from the results list. *(Optionally set an API key here — see
    [Data sources](#data-sources). You can also add it later in Options.)*
 5. Repeat to add more sites.
 
-> **Note:** Site search always uses the USGS **WaterServices Site Service** (the
-> legacy backend), so no API key is needed to find and add a gauge — that's why
-> a two-letter state code is required for name searches. The **Data source**
-> option only affects how the gauge *polls* afterwards (Legacy WaterServices or
-> the Modern OGC API).
+> **Note:** Site search always uses the modern **Water Data OGC API**. You don't
+> need your own API key to find and add a gauge: search uses a key you've already
+> saved for another gauge, or the shared demo key. The **Data source** option only
+> affects how the gauge *polls* afterwards.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/01-search-by-name.png" alt="Search step: stream name plus state code" width="300">
@@ -224,7 +227,7 @@ After adding a site, click **Configure** on the entry to adjust:
 | **Parameters to show** | Uncheck measurements you don't want as sensors. Unchecked parameters won't create sensors even if the site reports them. |
 | **API key** *(recommended)* | An [api.data.gov](https://api.data.gov/signup/) key for the **Modern** backend (the default). Leave blank to fall back to a shared, rate-limited demo key. Ignored by legacy entries. Pre-filled from another entry if you've already set one. |
 | **Percent-of-normal sensors** *(opt-in)* | Adds **Condition**, **Percentile**, and **% of Normal** sensors for discharge, depth-to-water, and gauge height (gauge height: Condition + Percentile only) by comparing the live reading to ~30 years of daily history. Off by default — the first build downloads the long-term record per gauge, then caches it on disk. See [Condition & percent-of-normal sensors](#condition--percent-of-normal-sensors). |
-| **Data source** | **Modern** (Water Data OGC API, the default for new sites) or **Legacy** (WaterServices, being retired). |
+| **Data source** | **Modern** (Water Data OGC API, the default for new sites) or **Legacy** (WaterServices, being retired in early 2027). See [Data sources](#data-sources). |
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/yieldhog/usgs_streamflow/main/images/06-options.png" alt="Options dialog: parameter selection and the Data source selector" width="480">
@@ -289,6 +292,10 @@ reload instead of waiting to accumulate. If that warm-up fetch is unavailable
 they fall back to filling over the first couple of polls, reporting `unknown`
 until there are at least two distinct readings in the 60-minute window.
 
+Rate and Trend also go `unknown` when the parameter has no current value, or when
+its newest reading is more than **6 hours** old, so they never keep reporting an
+old rise as if it were happening now.
+
 ### Condition & percent-of-normal sensors
 
 Opt-in (enable **Percent-of-normal sensors** in the options). For **Discharge**
@@ -309,6 +316,10 @@ percentile**, and **below 100% of normal** — the % of Normal is flipped to
 `median ÷ depth` so it tracks water rather than depth and stays consistent with
 the other two. This matches Groundwater Watch.
 
+When a reading ties with several points in the day's history, it ranks at the
+middle of that range. A creek that is usually dry on a given day therefore reads
+**Normal** when it's dry, not *Much below normal*.
+
 **Gauge height** gets **Condition** and **Percentile** only — no % of Normal.
 It's measured from an arbitrary local datum, so comparing the gauge to its own
 history (percentile/condition) is meaningful, but a *ratio* to the median isn't
@@ -323,7 +334,11 @@ restart.
 
 The long-term record is fetched once per gauge (a heavy pull), then **persisted
 on disk** and refreshed only about monthly, so it costs nothing on normal polls.
-Condition/Percentile/% of Normal then update with each live reading. The 30-year
+Condition/Percentile/% of Normal then update with each live reading, and are
+`unavailable` while the station is offline, the latest poll failed, or the
+parameter has no current reading. If the first download is slow or fails, the
+sensors are added once it succeeds (a failed download is retried about every 12
+hours); no restart is needed. The 30-year
 request is a *ceiling*, not a requirement — a gauge just uses whatever history it
 has. A calendar day needs about **5 years** of values before it reports, so very
 new gauges (under ~5 years) stay `unavailable`, but a typical multi-year record
@@ -413,9 +428,13 @@ transmitting. The integration handles this explicitly:
   Modern). The integration recognizes that flag and reports `Offline` with
   `seasonal: true` and a "Seasonal shutdown … no data since <date>" reason
   **right away**, rather than waiting out the 48-hour staleness window.
-- Measurement sensors for that site become **`Unavailable`** (not a misleading
-  stale value or `Unknown`) while it's offline, and recover automatically when
+- All of that site's sensors except Station Status become **`Unavailable`** (not
+  a misleading stale value) while it's offline, and recover automatically when
   the gauge resumes.
+- When only **one parameter** has stopped reporting and the rest of the station is
+  live, Station Status stays `Active` and that sensor shows **`Unknown`** once its
+  last reading is more than 48 hours old. `last_reading_time` still shows when it
+  last reported.
 - A parameter a site has never reported is treated as "not present" — no entity
   is created for it.
 
@@ -477,10 +496,10 @@ cards:
       {%- set colors = {'much_below_normal': '#b2182b', 'below_normal': '#ef8a3c',
            'normal': '#2ca25f', 'above_normal': '#41b6c4', 'much_above_normal': '#2c7fb8'} -%}
       {%- set unit = state_attr(q, 'unit_of_measurement') | replace('ft³/s', 'cfs') -%}
-      ## {{ '{:,}'.format(states(q) | float(0) | round(0) | int) }} {{ unit }}
+      ## {% if has_value(q) %}{{ '{:,}'.format(states(q) | float(0) | round(0) | int) }} {{ unit }}{% else %}No current reading{% endif %}
       {% if states(c) in colors -%}
       {%- set p = states('sensor.potomac_discharge_percentile') | float(0) | round(0) | int -%}
-      <font color="{{ colors[states(c)] }}">●</font> **{{ state_translated(c) }}** · {{ p }}{{ 'th' if 10 < p % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(p % 10, 'th') }} percentile · {{ state_attr(c, 'percent_of_normal') | round(0) | int }}% of the median ({{ '{:,}'.format(state_attr(c, 'median') | int) }} {{ unit }})
+      <font color="{{ colors[states(c)] }}">●</font> **{{ state_translated(c) }}** · {{ p }}{{ 'th' if 10 < p % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(p % 10, 'th') }} percentile{% if state_attr(c, 'percent_of_normal') is not none %} · {{ state_attr(c, 'percent_of_normal') | round(0) | int }}% of the median ({{ '{:,}'.format(state_attr(c, 'median') | int) }} {{ unit }}){% endif %}
       {%- endif %}
       {% if states(t) in ['rising', 'falling', 'steady'] -%}
       {{ {'rising': '↗', 'falling': '↘', 'steady': '→'}[states(t)] }} {{ state_translated(t) }} · {{ '{:+,}'.format(state_attr(t, 'rate_per_hour') | round(0) | int) }} {{ unit }}/hr
@@ -572,6 +591,10 @@ the gauge's datum.
 
 ## Troubleshooting
 
+- **My gauge doesn't come up in search.** Search only lists sites with a
+  continuous (real-time) data series, because anything else would never report.
+  Check that the gauge's USGS page shows real-time data. Name searches return up
+  to 50 sites, so try a more specific name or the site number.
 - **No sensors were created for my site.** The integration only creates sensors
   for parameters the site currently reports. Open
   `https://waterdata.usgs.gov/monitoring-location/<site_id>/` and check
@@ -579,11 +602,15 @@ the gauge's datum.
 - **A measurement shows `Unavailable`.** The site is offline/seasonal, or it
   doesn't serve that parameter. Check the **Station Status** sensor's
   `offline_reason`.
+- **A measurement shows `Unknown` while the station is `Active`.** That sensor has
+  no current value: USGS is withholding it, or its last reading is more than 48
+  hours old. Check its `last_reading_time` attribute.
 - **Rate/Trend sensors show `unknown`.** On restart/reload they're warm-started
   from recent history and should populate on the first poll. If they linger on
   `unknown`, the warm-up fetch was unavailable (or the river genuinely hasn't
   moved — a flat river reads `steady`, not `unknown`); they'll fill once there
-  are two distinct readings in the 60-minute window.
+  are two distinct readings in the 60-minute window. They also show `unknown` when
+  the newest reading is more than 6 hours old.
 - **`HTTP 429` / rate-limit errors (Modern backend).** You're using the demo key
   or polling many sites; add a free personal [api.data.gov](https://api.data.gov/signup/)
   key and/or raise the update interval.
@@ -609,8 +636,8 @@ the gauge's datum.
   persists it to disk, and refreshes it only about monthly — so the live sensors
   just compare each reading to the cached envelope with no extra polling cost.
   That first envelope build is time-bounded, so a slow USGS response never stalls
-  setup; the measurement sensors load promptly and the envelope finishes in the
-  background.
+  setup; the measurement sensors load promptly, the envelope finishes in the
+  background, and its sensors are added when it's ready.
 - Two test suites run in CI: a dependency-free unit suite (`tests/`, run with
   `python -m unittest discover -s tests -t .`) covering parsing, offline
   detection, the rate/trend buffer, and the percent-of-normal logic; and a
