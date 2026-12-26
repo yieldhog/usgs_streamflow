@@ -111,14 +111,9 @@ def _value_to_float(raw: Any) -> float | None:
     return None if value == _MISSING_VALUE_SENTINEL else value
 
 
-def _block_recency(entries: list[dict[str, Any]]) -> tuple[datetime, bool]:
-    """Sort key for one sensor's readings: newest timestamp, then has-a-value."""
-    last = entries[-1]
-    when = _parse_iso_datetime(last.get("dateTime"))
-    return (
-        when or datetime.min.replace(tzinfo=dt_util.UTC),
-        _value_to_float(last.get("value")) is not None,
-    )
+# A sensor counts as current while its last reading is this close to the newest
+# one USGS returned for the same parameter.
+_CURRENT_SENSOR_WINDOW = timedelta(hours=48)
 
 
 def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
@@ -126,13 +121,33 @@ def _sensor_blocks(series: dict[str, Any]) -> list[list[dict[str, Any]]]:
 
     WaterServices returns one ``values`` block per physical sensor ("method")
     under the same parameter.  Discontinued sensors keep their final reading,
-    sometimes from years ago, and can be listed first, so position says nothing
-    about which block is current.
+    sometimes from years ago, and can be listed first, so position alone says
+    nothing about which block is current.
+
+    When several sensors are current, the first one listed wins (skipping any
+    without a value).  Picking the newest instead would switch between two live
+    sensors whenever one happened to report a little later than the other.
     """
     blocks = [
         block["value"] for block in series.get("values") or [] if block.get("value")
     ]
-    return sorted(blocks, key=_block_recency)
+    if not blocks:
+        return []
+    oldest = datetime.min.replace(tzinfo=dt_util.UTC)
+    times = [_parse_iso_datetime(b[-1].get("dateTime")) or oldest for b in blocks]
+    newest = max(times)
+
+    def order(index: int) -> tuple[bool, bool, int, datetime]:
+        current = newest - times[index] < _CURRENT_SENSOR_WINDOW
+        has_value = _value_to_float(blocks[index][-1].get("value")) is not None
+        return (
+            current,
+            current and has_value,
+            -index if current else 0,
+            times[index],
+        )
+
+    return [blocks[i] for i in sorted(range(len(blocks)), key=order)]
 
 
 # --------------------------------------------------------------------------- #
@@ -1061,8 +1076,7 @@ def build_client(
     """Construct the client for the configured backend.
 
     Defaults to the legacy backend for any value other than the modern one, so
-    an unknown/missing setting can never accidentally route an entry onto the
-    alpha API.
+    an unknown/missing setting never moves an existing entry to another API.
     """
     if backend == BACKEND_MODERN:
         return ModernClient(hass, api_key=api_key)
